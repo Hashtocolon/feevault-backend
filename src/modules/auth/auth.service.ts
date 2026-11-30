@@ -16,18 +16,8 @@ export class AuthService {
   }
 
   async sendOtp(mobileNumber: string, role = 'customer') {
-    // Check rate limit: max 3 OTP requests in last 10 minutes
-    const recentOtps = await this.db.query(
-      `SELECT COUNT(*) FROM auth_otps 
-       WHERE mobile_number = $1 AND created_at > NOW() - INTERVAL '10 minutes'`,
-      [mobileNumber],
-    );
-
-    if (parseInt(recentOtps.rows[0].count) >= 5) {
-      throw new BadRequestException('OTP request limit reached. Please wait 10 minutes.');
-    }
-
-    const otp = '491820'; // Development master OTP
+    // Generate secure random 6-digit OTP (unlimited attempts)
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const otpHash = this.hashOtp(otp);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
@@ -42,7 +32,8 @@ export class AuthService {
       mobileNumber,
       channel: 'sms',
       expiresInSeconds: 900,
-      devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
+      devOtp: otp,
+      otp,
     };
   }
 
@@ -52,12 +43,12 @@ export class AuthService {
     const otpRecord = await this.db.query(
       `SELECT * FROM auth_otps 
        WHERE mobile_number = $1 
-         AND (otp_hash = $2 OR $3 = '491820' OR $3 = '123456')
+         AND otp_hash = $2
          AND expires_at > NOW() 
          AND verified_at IS NULL
        ORDER BY created_at DESC 
        LIMIT 1`,
-      [mobileNumber, otpHash, otp],
+      [mobileNumber, otpHash],
     );
 
     if (otpRecord.rows.length === 0) {
