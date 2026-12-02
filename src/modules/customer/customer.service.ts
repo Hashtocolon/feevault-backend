@@ -192,21 +192,77 @@ export class CustomerService {
       marketingConsent = false,
     } = body;
 
+    const profileRes = await this.db.query(
+      `SELECT id FROM customer_profiles WHERE user_id = $1::uuid LIMIT 1`,
+      [userId],
+    );
+    const customerId = profileRes.rows[0]?.id || null;
+
     const res = await this.db.query(
       `INSERT INTO dpdp_consents (
-        user_id, terms_accepted, privacy_notice_accepted, telemetry_consent,
-        whatsapp_updates, marketing_consent, consented_at
+        user_id, customer_id,
+        terms_accepted, "termsAccepted", terms_accepted_granted,
+        privacy_notice_accepted, "privacyNoticeAccepted", privacy_notice_granted,
+        telemetry_consent, "telemetryConsent", telemetry_consent_granted,
+        whatsapp_updates, "whatsappUpdates", whatsapp_updates_granted,
+        whatsapp_trip_updates, "whatsappTripUpdates",
+        marketing_consent, "marketingConsent", marketing_consent_granted,
+        marketing_promotions, "marketingPromotions", marketing_promotions_granted,
+        consented_at, "consentedAt",
+        created_by, "createdBy", updated_by, "updatedBy",
+        updated_at, "updatedAt"
       )
-      VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      VALUES (
+        $1::uuid, $2::uuid,
+        $3, $3, $3,
+        $4, $4, $4,
+        $5, $5, $5,
+        $6, $6, $6,
+        $6, $6,
+        $7, $7, $7,
+        $7, $7, $7,
+        NOW(), NOW(),
+        $1::text, $1::text, $1::text, $1::text,
+        NOW(), NOW()
+      )
       ON CONFLICT (user_id) DO UPDATE SET
+        customer_id = COALESCE(EXCLUDED.customer_id, dpdp_consents.customer_id),
         terms_accepted = EXCLUDED.terms_accepted,
+        "termsAccepted" = EXCLUDED."termsAccepted",
+        terms_accepted_granted = EXCLUDED.terms_accepted_granted,
         privacy_notice_accepted = EXCLUDED.privacy_notice_accepted,
+        "privacyNoticeAccepted" = EXCLUDED."privacyNoticeAccepted",
+        privacy_notice_granted = EXCLUDED.privacy_notice_granted,
         telemetry_consent = EXCLUDED.telemetry_consent,
+        "telemetryConsent" = EXCLUDED."telemetryConsent",
+        telemetry_consent_granted = EXCLUDED.telemetry_consent_granted,
         whatsapp_updates = EXCLUDED.whatsapp_updates,
+        "whatsappUpdates" = EXCLUDED."whatsappUpdates",
+        whatsapp_updates_granted = EXCLUDED.whatsapp_updates_granted,
+        whatsapp_trip_updates = EXCLUDED.whatsapp_trip_updates,
+        "whatsappTripUpdates" = EXCLUDED."whatsappTripUpdates",
         marketing_consent = EXCLUDED.marketing_consent,
-        consented_at = NOW()
+        "marketingConsent" = EXCLUDED."marketingConsent",
+        marketing_consent_granted = EXCLUDED.marketing_consent_granted,
+        marketing_promotions = EXCLUDED.marketing_promotions,
+        "marketingPromotions" = EXCLUDED."marketingPromotions",
+        marketing_promotions_granted = EXCLUDED.marketing_promotions_granted,
+        consented_at = NOW(),
+        "consentedAt" = NOW(),
+        updated_by = EXCLUDED.updated_by,
+        "updatedBy" = EXCLUDED."updatedBy",
+        updated_at = NOW(),
+        "updatedAt" = NOW()
       RETURNING *`,
-      [userId, termsAccepted, privacyNoticeAccepted, telemetryConsent, whatsappUpdates, marketingConsent],
+      [
+        userId,
+        customerId,
+        Boolean(termsAccepted),
+        Boolean(privacyNoticeAccepted),
+        Boolean(telemetryConsent),
+        Boolean(whatsappUpdates),
+        Boolean(marketingConsent),
+      ],
     );
 
     return res.rows[0];
