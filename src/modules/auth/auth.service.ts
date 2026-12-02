@@ -91,11 +91,19 @@ export class AuthService {
     const profile = profileRes.rows[0] || null;
     const isProfileComplete = profile ? profile.is_profile_complete : false;
 
+    const consentRes = await this.db.query(
+      `SELECT id FROM dpdp_consents WHERE user_id = $1 LIMIT 1`,
+      [user.id],
+    );
+    const hasConsent = consentRes.rows.length > 0;
+
     let nextStep = 'HOME';
     if (isNewUser || !profile) {
       nextStep = 'COMPANY_INFO';
     } else if (!isProfileComplete) {
       nextStep = 'PROFILE_COMPLETION';
+    } else if (!hasConsent) {
+      nextStep = 'PRIVACY_CONSENT';
     }
 
     const jwtSecret = process.env.JWT_SECRET || 'zoop-jwt-super-secret-key-2026';
@@ -127,6 +135,7 @@ export class AuthService {
         role: user.role,
         isPhoneVerified: true,
         isProfileComplete,
+        hasConsent,
         customerId: profile ? profile.id : null,
         companyName: profile ? profile.company_name : null,
         nextStep,
