@@ -1,23 +1,43 @@
-import { IsString, IsNumber, IsOptional, IsArray } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNotEmpty, IsNumber,
+  IsString, MaxLength, Min, ValidateNested,
+} from 'class-validator';
 
-export class CargoCompatibilityDto {
-  @IsString()
-  vehicleClass: string;
+export class CargoLineDto {
+  @IsString() @IsNotEmpty()
+  category: string;
 
-  @IsNumber()
-  @IsOptional()
-  requiredTempMin?: number;
+  @IsString() @IsNotEmpty() @MaxLength(300)
+  description: string;
 
-  @IsNumber()
-  @IsOptional()
-  requiredTempMax?: number;
+  @IsString() @IsNotEmpty()
+  packagingType: string;
 
-  @IsString()
-  @IsOptional()
-  cargoType?: string;
+  @IsInt() @Min(1)
+  quantityCartons: number;
 
-  @IsArray()
-  @IsOptional()
-  cargoLines?: any[];
+  @IsNumber() @Min(0.1)
+  weightKg: number;
+
+  @IsInt() @Min(0)
+  declaredValueMinor: number;
+
+  @IsIn(['vegetarian', 'non_vegetarian', 'jain', 'halal'])
+  dietaryFlag: string;
+
+  @IsArray() @IsString({ each: true })   // an empty array is allowed
+  allergens: string[];
 }
 
+export class CompatibilityCheckDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20)
+  @ValidateNested({ each: true }) @Type(() => CargoLineDto)
+  cargoLines: CargoLineDto[];
+
+  @IsString() @IsNotEmpty()
+  tempBandId: string;
+
+  @IsString() @IsNotEmpty()
+  vehicleClassId: string;
+}

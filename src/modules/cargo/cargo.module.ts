@@ -1,11 +1,16 @@
-import { Module } from '@nestjs/common';
-import { CargoController } from './cargo.controller';
+import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { CargoService } from './cargo.service';
+import { CompatibilityCheckDto } from './dto/cargo.dto';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
-@Module({
-  controllers: [CargoController],
-  providers: [CargoService],
-  exports: [CargoService],
-})
-export class CargoModule {}
+@Controller('cargo')
+@UseGuards(JwtAuthGuard)
+export class CargoController {
+  constructor(private readonly cargoService: CargoService) {}
 
+  @Post('compatibility-check')
+  @HttpCode(200)
+  check(@Body() dto: CompatibilityCheckDto) {
+    return this.cargoService.checkCargoCompatibility(dto);
+  }
+}
