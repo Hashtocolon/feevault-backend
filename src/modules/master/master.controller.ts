@@ -7,10 +7,12 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 export class MasterController {
   constructor(private readonly masterService: MasterService) {}
 
-  @Get('hiring-models')
-  getAvailableHiringModels(@Req() req: any) {
-    return this.masterService.getAvailableHiringModels(req.user.id); // check your JWT payload field
-  }
+ @Get('hiring-models')
+getAvailableHiringModels(@Req() req: any) {
+  console.log('JWT user:', req.user);
+  const userId = req.user?.id ?? req.user?.userId ?? req.user?.sub;
+  return this.masterService.getAvailableHiringModels(userId);
+}
 
   @Get('serviceability')
   checkServiceability(
