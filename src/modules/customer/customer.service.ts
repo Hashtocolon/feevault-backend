@@ -27,6 +27,7 @@ export class CustomerService {
 
   async updateProfile(userId: string, body: any) {
     const {
+      accountType: rawAccountType,
       companyName,
       tradeName,
       entityType,
@@ -36,6 +37,7 @@ export class CustomerService {
       fssai,
       fssaiNumber,
       fssaiLicenseNumber,
+      registeredAddress,
       addressLine1,
       addressLine2,
       city,
@@ -43,23 +45,39 @@ export class CustomerService {
       pincode,
       billingPhone,
       billingEmail,
+      email,
       displayName,
     } = body;
 
     const actualCompanyName = (companyName || displayName || '').trim();
     if (!actualCompanyName) {
-      throw new BadRequestException('Company name or display name is required');
+      throw new BadRequestException({
+        code: 'INVALID_PROFILE',
+        message: 'Company name or display name is required',
+      });
     }
 
-    const actualEntityType = entityType || 'pvt_ltd';
-    const isIndividual = actualEntityType === 'individual';
+    const actualEntityType =
+      entityType || (rawAccountType === 'individual' ? 'individual' : 'pvt_ltd');
+    const isIndividual =
+      actualEntityType === 'individual' || rawAccountType === 'individual';
     const accountType = isIndividual ? 'individual' : 'business';
     const actualPan = (pan || panNumber || '').trim() || null;
     const actualGstin = (gstin || '').trim() || null;
     const actualFssai = (fssai || fssaiNumber || fssaiLicenseNumber || '').trim() || null;
+    const actualEmail = (email || billingEmail || '').trim() || null;
+
+    const line1 = addressLine1 ?? registeredAddress?.line1 ?? null;
+    const line2 = addressLine2 ?? registeredAddress?.line2 ?? null;
+    const actualCity = city ?? registeredAddress?.city ?? null;
+    const actualState = state ?? registeredAddress?.state ?? null;
+    const actualPincode = pincode ?? registeredAddress?.pincode ?? null;
 
     if (!isIndividual && !actualGstin) {
-      throw new BadRequestException('GSTIN is required for business accounts');
+      throw new BadRequestException({
+        code: 'GSTIN_REQUIRED',
+        message: 'GSTIN is required for business accounts',
+      });
     }
 
     const gstinStateCode = actualGstin ? actualGstin.slice(0, 2) : null;
@@ -126,17 +144,26 @@ export class CustomerService {
       gstinStatus,
       actualFssai,
       fssaiStatus,
-      addressLine1 || null,
-      addressLine2 || null,
-      city || null,
-      state || null,
-      pincode || null,
+      line1,
+      line2,
+      actualCity,
+      actualState,
+      actualPincode,
       billingPhone || null,
-      billingEmail || null,
+      actualEmail,
       (displayName || actualCompanyName).trim(),
     ]);
 
-    return res.rows[0];
+    const row = res.rows[0];
+    return {
+      ...row,
+      customerId: row.id,
+      accountType: row.account_type,
+      isProfileComplete: Boolean(row.is_profile_complete),
+      gstinStatus: row.gstin_status,
+      fssaiStatus: row.fssai_status,
+      nextScreen: 'consentSetup',
+    };
   }
 
   async verifyGstin(gstin: string) {

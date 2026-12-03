@@ -1,5 +1,6 @@
 import {
   Injectable,
+  OnModuleInit,
   BadRequestException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -8,51 +9,106 @@ import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   constructor(private readonly db: DatabaseService) {}
 
-  private hashOtp(otp: string): string {
-    return crypto.createHash('sha256').update(otp).digest('hex');
+  async onModuleInit() {
+    try {
+      await this.db.query(`
+        CREATE TABLE IF NOT EXISTS revoked_tokens (
+          token_hash VARCHAR(64) PRIMARY KEY,
+          user_id UUID,
+          device_id TEXT,
+          expires_at TIMESTAMPTZ,
+          revoked_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `);
+    } catch (err) {
+      // Non-fatal if DB permissions restrict DDL
+    }
   }
 
-  async sendOtp(mobileNumber: string, role = 'customer') {
-    // Generate secure random 6-digit OTP (unlimited attempts)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpHash = this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+  private hashToken(val: string): string {
+    return crypto.createHash('sha256').update(val).digest('hex');
+  }
 
-    await this.db.query(
+  private normalizeMobile(raw: string): string {
+    const clean = raw.trim();
+    return clean.startsWith('+91') ? clean : `+91${clean}`;
+  }
+
+  async sendOtp(rawMobile: string, channel = 'sms', role = 'customer') {
+    const mobileNumber = this.normalizeMobile(rawMobile);
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = this.hashToken(otp);
+    const expiresInSeconds = 300;
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
+    const insertRes = await this.db.query(
       `INSERT INTO auth_otps (mobile_number, otp_hash, channel, expires_at)
-       VALUES ($1, $2, 'sms', $3)`,
-      [mobileNumber, otpHash, expiresAt],
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
+      [mobileNumber, otpHash, channel || 'sms', expiresAt],
     );
+
+    const otpSessionId = insertRes.rows[0]?.id;
+    const digits10 = mobileNumber.slice(-10);
+    const maskedDestination = `+91 ${digits10.slice(0, 5)} •••••`;
 
     return {
       status: 'otp_sent',
+      otpSessionId,
       mobileNumber,
-      channel: 'sms',
-      expiresInSeconds: 900,
+      maskedDestination,
+      channel: channel || 'sms',
+      expiresInSeconds,
+      resendAvailableInSeconds: 56,
       devOtp: otp,
       otp,
     };
   }
 
-  async verifyOtp(mobileNumber: string, otp: string, role = 'customer') {
-    const otpHash = this.hashOtp(otp);
+  async verifyOtp(
+    rawMobile: string,
+    otpCode: string,
+    role = 'customer',
+    otpSessionId?: string,
+    deviceId?: string,
+  ) {
+    const mobileNumber = this.normalizeMobile(rawMobile);
+    const otpHash = this.hashToken(otpCode);
 
-    const otpRecord = await this.db.query(
-      `SELECT * FROM auth_otps 
-       WHERE mobile_number = $1 
-         AND otp_hash = $2
-         AND expires_at > NOW() 
-         AND verified_at IS NULL
-       ORDER BY created_at DESC 
-       LIMIT 1`,
-      [mobileNumber, otpHash],
-    );
+    const isUuid =
+      otpSessionId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(otpSessionId);
+
+    const otpRecord = isUuid
+      ? await this.db.query(
+          `SELECT * FROM auth_otps
+           WHERE id = $1::uuid
+             AND mobile_number = $2
+             AND otp_hash = $3
+             AND expires_at > NOW()
+             AND verified_at IS NULL
+           LIMIT 1`,
+          [otpSessionId, mobileNumber, otpHash],
+        )
+      : await this.db.query(
+          `SELECT * FROM auth_otps
+           WHERE mobile_number = $1
+             AND otp_hash = $2
+             AND expires_at > NOW()
+             AND verified_at IS NULL
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [mobileNumber, otpHash],
+        );
 
     if (otpRecord.rows.length === 0) {
-      throw new BadRequestException('Invalid or expired OTP');
+      throw new BadRequestException({
+        code: 'INVALID_OTP',
+        message: 'Invalid or expired OTP',
+      });
     }
 
     await this.db.query(
@@ -60,7 +116,6 @@ export class AuthService {
       [otpRecord.rows[0].id],
     );
 
-    // Upsert User
     let userRes = await this.db.query(
       `SELECT * FROM users WHERE mobile_number = $1`,
       [mobileNumber],
@@ -80,16 +135,15 @@ export class AuthService {
       user = insertRes.rows[0];
     }
 
-    // Check if customer profile exists
     const profileRes = await this.db.query(
-      `SELECT id, is_profile_complete, gstin_status, fssai_status, company_name 
-       FROM customer_profiles 
+      `SELECT id, is_profile_complete, gstin_status, fssai_status, company_name
+       FROM customer_profiles
        WHERE user_id = $1`,
       [user.id],
     );
 
     const profile = profileRes.rows[0] || null;
-    const isProfileComplete = profile ? profile.is_profile_complete : false;
+    const isProfileComplete = profile ? Boolean(profile.is_profile_complete) : false;
 
     const consentRes = await this.db.query(
       `SELECT id FROM dpdp_consents WHERE user_id = $1 LIMIT 1`,
@@ -98,16 +152,21 @@ export class AuthService {
     const hasConsent = consentRes.rows.length > 0;
 
     let nextStep = 'HOME';
+    let nextScreen = 'home';
     if (isNewUser || !profile) {
       nextStep = 'COMPANY_INFO';
+      nextScreen = 'profileSetup';
     } else if (!isProfileComplete) {
       nextStep = 'PROFILE_COMPLETION';
+      nextScreen = 'profileSetup';
     } else if (!hasConsent) {
       nextStep = 'PRIVACY_CONSENT';
+      nextScreen = 'consentSetup';
     }
 
     const jwtSecret = process.env.JWT_SECRET || 'zoop-jwt-super-secret-key-2026';
     const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET || 'zoop-jwt-refresh-secret-2026';
+    const expiresIn = 86400; // 24h
 
     const accessToken = jwt.sign(
       {
@@ -115,13 +174,19 @@ export class AuthService {
         mobileNumber: user.mobile_number,
         role: user.role,
         customerId: profile ? profile.id : null,
+        deviceId: deviceId || null,
+        jti: crypto.randomUUID(),
       },
       jwtSecret,
       { expiresIn: '24h' },
     );
 
     const refreshToken = jwt.sign(
-      { userId: user.id },
+      {
+        userId: user.id,
+        deviceId: deviceId || null,
+        jti: crypto.randomUUID(),
+      },
       jwtRefreshSecret,
       { expiresIn: '30d' },
     );
@@ -129,23 +194,38 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
+      expiresIn,
       user: {
         id: user.id,
         mobileNumber: user.mobile_number,
         role: user.role,
+        status: user.is_active ? 'active' : 'inactive',
         isPhoneVerified: true,
         isProfileComplete,
         hasConsent,
         customerId: profile ? profile.id : null,
         companyName: profile ? profile.company_name : null,
         nextStep,
+        nextScreen,
       },
     };
   }
 
-  async refreshToken(token: string) {
+  async refreshToken(token: string, deviceId?: string) {
     const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET || 'zoop-jwt-refresh-secret-2026';
     const jwtSecret = process.env.JWT_SECRET || 'zoop-jwt-super-secret-key-2026';
+
+    const oldRefreshHash = this.hashToken(token);
+    const revokedCheck = await this.db.query(
+      `SELECT 1 FROM revoked_tokens WHERE token_hash = $1 LIMIT 1`,
+      [oldRefreshHash],
+    );
+    if (revokedCheck.rows.length > 0) {
+      throw new UnauthorizedException({
+        code: 'SESSION_EXPIRED',
+        message: 'Session expired. Please log in again with mobile OTP.',
+      });
+    }
 
     try {
       const decoded: any = jwt.verify(token, jwtRefreshSecret);
@@ -155,7 +235,10 @@ export class AuthService {
       );
 
       if (userRes.rows.length === 0) {
-        throw new UnauthorizedException('User not found or inactive');
+        throw new UnauthorizedException({
+          code: 'SESSION_EXPIRED',
+          message: 'Session expired. Please log in again with mobile OTP.',
+        });
       }
 
       const user = userRes.rows[0];
@@ -163,8 +246,17 @@ export class AuthService {
         `SELECT id FROM customer_profiles WHERE user_id = $1`,
         [user.id],
       );
-
       const customerId = profileRes.rows[0] ? profileRes.rows[0].id : null;
+      const effectiveDeviceId = deviceId || decoded.deviceId || null;
+
+      // Rotate: revoke old refresh token
+      const oldExp = decoded.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 30 * 86400000);
+      await this.db.query(
+        `INSERT INTO revoked_tokens (token_hash, user_id, device_id, expires_at)
+         VALUES ($1, $2::uuid, $3, $4)
+         ON CONFLICT (token_hash) DO NOTHING`,
+        [oldRefreshHash, user.id, effectiveDeviceId, oldExp],
+      );
 
       const accessToken = jwt.sign(
         {
@@ -172,18 +264,61 @@ export class AuthService {
           mobileNumber: user.mobile_number,
           role: user.role,
           customerId,
+          deviceId: effectiveDeviceId,
+          jti: crypto.randomUUID(),
         },
         jwtSecret,
         { expiresIn: '24h' },
       );
 
+      const newRefreshToken = jwt.sign(
+        {
+          userId: user.id,
+          deviceId: effectiveDeviceId,
+          jti: crypto.randomUUID(),
+        },
+        jwtRefreshSecret,
+        { expiresIn: '30d' },
+      );
+
       return {
         accessToken,
+        refreshToken: newRefreshToken,
         expiresIn: 86400,
       };
     } catch (err) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      if (err instanceof UnauthorizedException) throw err;
+      throw new UnauthorizedException({
+        code: 'SESSION_EXPIRED',
+        message: 'Session expired. Please log in again with mobile OTP.',
+      });
+    }
+  }
+
+  async logout(
+    accessToken?: string,
+    refreshToken?: string,
+    userId?: string,
+    deviceId?: string,
+  ) {
+    const nowPlus30d = new Date(Date.now() + 30 * 86400000);
+    if (accessToken) {
+      const accessHash = this.hashToken(accessToken);
+      await this.db.query(
+        `INSERT INTO revoked_tokens (token_hash, user_id, device_id, expires_at)
+         VALUES ($1, $2::uuid, $3, $4)
+         ON CONFLICT (token_hash) DO NOTHING`,
+        [accessHash, userId || null, deviceId || null, nowPlus30d],
+      );
+    }
+    if (refreshToken) {
+      const refreshHash = this.hashToken(refreshToken);
+      await this.db.query(
+        `INSERT INTO revoked_tokens (token_hash, user_id, device_id, expires_at)
+         VALUES ($1, $2::uuid, $3, $4)
+         ON CONFLICT (token_hash) DO NOTHING`,
+        [refreshHash, userId || null, deviceId || null, nowPlus30d],
+      );
     }
   }
 }
-

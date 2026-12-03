@@ -1,12 +1,16 @@
-import { IsNotEmpty, IsString, Matches, IsOptional } from 'class-validator';
+import { IsNotEmpty, IsString, Matches, IsOptional, ValidateIf } from 'class-validator';
 
 export class SendOtpDto {
   @IsNotEmpty()
   @IsString()
-  @Matches(/^\+91[6-9]\d{9}$/, {
-    message: 'Mobile number must be a valid 10-digit Indian number starting with +91',
+  @Matches(/^(\+91)?[6-9]\d{9}$/, {
+    message: 'Enter a valid 10-digit Indian mobile number.',
   })
   mobileNumber: string;
+
+  @IsOptional()
+  @IsString()
+  channel?: string;
 
   @IsOptional()
   @IsString()
@@ -16,15 +20,30 @@ export class SendOtpDto {
 export class VerifyOtpDto {
   @IsNotEmpty()
   @IsString()
-  @Matches(/^\+91[6-9]\d{9}$/, {
-    message: 'Mobile number must be a valid 10-digit Indian number starting with +91',
+  @Matches(/^(\+91)?[6-9]\d{9}$/, {
+    message: 'Enter a valid 10-digit Indian mobile number.',
   })
   mobileNumber: string;
 
-  @IsNotEmpty()
+  @ValidateIf((o) => !o.otp)
+  @IsNotEmpty({ message: 'OTP code is required' })
   @IsString()
   @Matches(/^\d{6}$/, { message: 'OTP must be exactly 6 numeric digits' })
-  otp: string;
+  code?: string;
+
+  @ValidateIf((o) => !o.code)
+  @IsNotEmpty({ message: 'OTP is required' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'OTP must be exactly 6 numeric digits' })
+  otp?: string;
+
+  @IsOptional()
+  @IsString()
+  otpSessionId?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
 
   @IsOptional()
   @IsString()
@@ -35,5 +54,18 @@ export class RefreshTokenDto {
   @IsNotEmpty()
   @IsString()
   refreshToken: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
 }
 
+export class LogoutDto {
+  @IsOptional()
+  @IsString()
+  refreshToken?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+}

@@ -7,15 +7,21 @@ export class ProfileService {
 
   async getMyProfile(userId: string) {
     if (!userId) {
-      throw new NotFoundException('Invalid user token or user id missing');
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        message: 'Invalid user token or user id missing',
+      });
     }
 
     const result = await this.db.query(
       `SELECT u.id, u.mobile_number, u.role, u.is_active,
+              cp.id AS customer_id,
+              cp.account_type, cp.entity_type,
               cp.company_name, cp.trade_name, cp.display_name,
-              cp.billing_email AS email,
-              cp.billing_phone AS phone,
-              cp.gstin, cp.pan,
+              cp.billing_email, cp.billing_phone,
+              cp.gstin, cp.gstin_status,
+              cp.pan, cp.pan_number,
+              cp.fssai_number, cp.fssai_license_number, cp.fssai_status,
               cp.address_line1, cp.address_line2, cp.city, cp.state, cp.pincode,
               cp.is_profile_complete, cp.created_at
        FROM users u
@@ -25,53 +31,37 @@ export class ProfileService {
     );
 
     if (!result.rows.length) {
-      throw new NotFoundException(`User profile with ID ${userId} not found`);
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        message: `User profile with ID ${userId} not found`,
+      });
     }
 
-    return { profile: result.rows[0] };
-  }
-
-  async verifyGstin(gstin: string, userId: string) {
-    const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
-    const isValid = gstinRegex.test(gstin?.toUpperCase());
-
-    if (isValid && userId) {
-      await this.db.query(
-        `UPDATE customer_profiles
-         SET gstin = $1, updated_at = NOW()
-         WHERE user_id::text = $2`,
-        [gstin.toUpperCase(), userId],
-      );
-    }
-
+    const r = result.rows[0];
     return {
-      gstin: gstin ? gstin.toUpperCase() : null,
-      isValid,
-      message: isValid ? 'GSTIN verified successfully' : 'Invalid GSTIN format',
-    };
-  }
-
-  async saveCustomerProfile(body: any, userId: string) {
-    const { fullName, email, gstin, companyName, address } = body;
-
-    const result = await this.db.query(
-      `INSERT INTO customer_profiles (user_id, display_name, billing_email, gstin, company_name, address_line1, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())
-       ON CONFLICT (user_id) DO UPDATE
-       SET display_name = COALESCE(EXCLUDED.display_name, customer_profiles.display_name),
-           billing_email = COALESCE(EXCLUDED.billing_email, customer_profiles.billing_email),
-           gstin = COALESCE(EXCLUDED.gstin, customer_profiles.gstin),
-           company_name = COALESCE(EXCLUDED.company_name, customer_profiles.company_name),
-           address_line1 = COALESCE(EXCLUDED.address_line1, customer_profiles.address_line1),
-           updated_at = NOW()
-       RETURNING *`,
-      [userId, fullName || null, email || null, gstin || null, companyName || null, address || null],
-    );
-
-    return {
-      success: true,
-      profile: result.rows[0],
-      message: 'Profile updated successfully',
+      id: r.id,
+      customerId: r.customer_id || null,
+      mobileNumber: r.mobile_number,
+      email: r.billing_email || null,
+      displayName: r.display_name || null,
+      companyName: r.company_name || null,
+      entityType: r.entity_type || null,
+      accountType: r.account_type || (r.entity_type === 'individual' ? 'individual' : 'business'),
+      gstin: r.gstin || null,
+      pan: r.pan || r.pan_number || null,
+      fssaiNumber: r.fssai_number || r.fssai_license_number || null,
+      registeredAddress: r.address_line1
+        ? {
+            line1: r.address_line1,
+            line2: r.address_line2 || null,
+            city: r.city || null,
+            state: r.state || null,
+            pincode: r.pincode || null,
+          }
+        : null,
+      preferredLanguage: 'en',
+      isProfileComplete: Boolean(r.is_profile_complete),
+      status: r.is_active ? 'active' : 'inactive',
     };
   }
 }

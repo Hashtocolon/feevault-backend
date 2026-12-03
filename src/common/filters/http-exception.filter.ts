@@ -28,18 +28,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = res;
       } else if (typeof res === 'object' && res !== null) {
         message = (res as any).message || res;
-        errorCode = (res as any).error || errorCode;
+        errorCode = (res as any).code || (res as any).errorCode || (res as any).error || errorCode;
       }
     } else if (exception instanceof Error) {
       message = exception.message;
       this.logger.error(`Unhandled Exception: ${exception.message}`, exception.stack);
     }
 
+    const code = String(errorCode).toUpperCase().replace(/\s+/g, '_');
+
     response.status(status).json({
+      code,
+      message,
       status: 'error',
       statusCode: status,
-      errorCode,
-      message,
+      errorCode: code,
       timestamp: new Date().toISOString(),
       path: request.url,
     });

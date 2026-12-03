@@ -1,16 +1,18 @@
-import { Controller, Post, Body, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Post, Body, Req, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
 import { AuthService } from './auth.service';
-import { SendOtpDto, VerifyOtpDto, RefreshTokenDto } from './dto/auth.dto';
+import { SendOtpDto, VerifyOtpDto, RefreshTokenDto, LogoutDto } from './dto/auth.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('otp/send')
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.ACCEPTED)
   async sendOtp(@Body() dto: SendOtpDto) {
-    const data = await this.authService.sendOtp(dto.mobileNumber, dto.role);
+    const data = await this.authService.sendOtp(dto.mobileNumber, dto.channel, dto.role);
     return {
       success: true,
       message: 'OTP sent successfully',
@@ -21,7 +23,14 @@ export class AuthController {
   @Post('otp/verify')
   @HttpCode(HttpStatus.OK)
   async verifyOtp(@Body() dto: VerifyOtpDto) {
-    const data = await this.authService.verifyOtp(dto.mobileNumber, dto.otp, dto.role);
+    const otpValue = (dto.code || dto.otp) as string;
+    const data = await this.authService.verifyOtp(
+      dto.mobileNumber,
+      otpValue,
+      dto.role,
+      dto.otpSessionId,
+      dto.deviceId,
+    );
     return {
       success: true,
       message: 'OTP verified successfully. Login successful.',
@@ -30,9 +39,9 @@ export class AuthController {
   }
 
   @Post('otp/resend')
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.ACCEPTED)
   async resendOtp(@Body() dto: SendOtpDto) {
-    const data = await this.authService.sendOtp(dto.mobileNumber, dto.role);
+    const data = await this.authService.sendOtp(dto.mobileNumber, dto.channel, dto.role);
     return {
       success: true,
       message: 'A new OTP has been sent successfully',
@@ -43,7 +52,7 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(@Body() dto: RefreshTokenDto) {
-    const data = await this.authService.refreshToken(dto.refreshToken);
+    const data = await this.authService.refreshToken(dto.refreshToken, dto.deviceId);
     return {
       success: true,
       message: 'Access token refreshed successfully',
@@ -53,12 +62,14 @@ export class AuthController {
 
   @Post('logout')
   @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.OK)
-  async logout() {
-    return {
-      success: true,
-      message: 'Successfully logged out',
-    };
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(
+    @Req() req: Request,
+    @CurrentUser('userId') userId: string,
+    @Body() dto: LogoutDto,
+  ) {
+    const authHeader = req.headers['authorization'] || '';
+    const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+    await this.authService.logout(accessToken, dto?.refreshToken, userId, dto?.deviceId);
   }
 }
-

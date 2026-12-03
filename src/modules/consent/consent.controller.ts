@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
 import { ConsentService } from './consent.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -9,17 +10,24 @@ export class ConsentController {
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  async getConsents(@CurrentUser('id') userId: string) {
+  async getConsents(@CurrentUser('userId') userId: string) {
     return this.consentService.getConsents(userId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Post()
+  @HttpCode(HttpStatus.CREATED)
   async saveConsents(
     @Body() body: any,
-    @CurrentUser('id') userId: string,
+    @Req() req: Request,
+    @CurrentUser('userId') userId: string,
   ) {
-    return this.consentService.saveConsents(body, userId);
+    const forwarded = req.headers['x-forwarded-for'];
+    const ip =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0]?.trim()) ||
+      req.ip ||
+      null;
+    const userAgent = (req.headers['user-agent'] as string) || null;
+    return this.consentService.saveConsents(body, userId, ip, userAgent);
   }
 }
-

@@ -9,9 +9,26 @@ import { randomInt } from 'crypto';
 export class ComplianceService {
   constructor(private readonly db: DatabaseService) { }
 
+  private static readonly GST_STATES: Record<string, string> = {
+    '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab',
+    '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi',
+    '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim',
+    '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur',
+    '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam',
+    '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha',
+    '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat',
+    '26': 'Dadra & Nagar Haveli and Daman & Diu', '27': 'Maharashtra',
+    '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala',
+    '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman & Nicobar Islands',
+    '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh',
+  };
+
   async verifyConsigneeGstin(gstin: string, bookingId?: string, userId?: string) {
     if (!gstin) {
-      throw new BadRequestException('gstin is required');
+      throw new BadRequestException({
+        code: 'INVALID_GSTIN',
+        message: 'GSTIN format is invalid or not found on the GST portal.',
+      });
     }
 
     const cleanGstin = gstin.trim().toUpperCase();
@@ -21,17 +38,18 @@ export class ComplianceService {
     const isValidFormat = gstinRegex.test(cleanGstin);
 
     if (!isValidFormat) {
-      return {
-        isValid: false,
-        valid: false,
-        gstin: cleanGstin,
-        message: 'Invalid GSTIN format. Expected 15-character alphanumeric GSTIN.',
-      };
+      throw new BadRequestException({
+        code: 'INVALID_GSTIN',
+        message: 'GSTIN format is invalid or not found on the GST portal.',
+      });
     }
+
+    const pan = cleanGstin.slice(2, 12);
+    const stateCode = cleanGstin.slice(0, 2);
+    const stateName = ComplianceService.GST_STATES[stateCode] || null;
 
     // If bookingId is provided, associate consignee_gstin with booking
     if (bookingId) {
-      // 1. Try updating bookings table
       try {
         await this.db.query(
           `UPDATE bookings
@@ -41,7 +59,6 @@ export class ComplianceService {
         );
       } catch (err) { }
 
-      // 2. Try updating booking_quotes table (using user_id or id)
       try {
         await this.db.query(
           `UPDATE booking_quotes
@@ -52,14 +69,18 @@ export class ComplianceService {
       } catch (err) { }
     }
 
-    // If customer profile exists for this user, link the gstin
+    // If customer profile exists for this user, record verified format & PAN
     if (userId && !bookingId) {
       try {
         await this.db.query(
           `UPDATE customer_profiles
-           SET gstin = $1, updated_at = NOW()
-           WHERE user_id::text = $2`,
-          [cleanGstin, userId],
+           SET gstin = $1,
+               gstin_state_code = $2,
+               pan = COALESCE(pan, $3),
+               pan_number = COALESCE(pan_number, $3),
+               updated_at = NOW()
+           WHERE user_id::text = $4`,
+          [cleanGstin, stateCode, pan, userId],
         );
       } catch (err) { }
     }
@@ -68,13 +89,18 @@ export class ComplianceService {
       isValid: true,
       valid: true,
       gstin: cleanGstin,
-      legalName: 'Acme Cold Chain Logistics Pvt Ltd',
-      tradeName: 'Acme Cold Chain',
+      pan,
       status: 'Active',
-      stateCode: cleanGstin.substring(0, 2),
+      stateCode,
       taxpayerType: 'Regular',
+      registeredAddress: {
+        line1: null,
+        city: null,
+        state: stateName,
+        pincode: null,
+      },
       verifiedAt: new Date().toISOString(),
-      message: 'GSTIN verified successfully',
+      message: 'GSTIN format verified successfully',
       bookingId: bookingId || null,
     };
   }
