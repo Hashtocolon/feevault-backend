@@ -64,12 +64,52 @@ export class DashboardService {
     );
 
     const row = res.rows[0] || {};
+
+    // SLA compliance = % of tracked trips (in transit or delivered) with NO temperature excursion.
+    // Returns null when there are no tracked trips yet, so the app can show "—" instead of a fake number.
+    let slaCompliancePercent: number | null = null;
+    let slaBreachesToday = 0;
+    try {
+      const sla = await this.db.query(
+        `WITH my AS (
+           SELECT b.id, b.booking_ref
+           FROM bookings b
+           WHERE (b.user_id = $1::uuid
+              OR b.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid))
+             AND LOWER(b.status::text) IN ('in_transit','en_route','delivered','completed')
+         ),
+         flagged AS (
+           SELECT m.id,
+                  EXISTS (
+                    SELECT 1 FROM trip_iot_excursion_logs l
+                    WHERE l.booking_ref = m.booking_ref
+                       OR l.trip_id::text IN (SELECT t.id::text FROM trips t WHERE t.booking_id = m.id)
+                  ) AS has_excursion
+           FROM my m
+         )
+         SELECT COUNT(*)::int AS tracked,
+                COUNT(*) FILTER (WHERE has_excursion)::int AS breached
+         FROM flagged`,
+        [userId],
+      );
+      const tracked = sla.rows[0]?.tracked || 0;
+      const breached = sla.rows[0]?.breached || 0;
+      if (tracked > 0) {
+        slaCompliancePercent = Math.round(((tracked - breached) / tracked) * 1000) / 10;
+      }
+      slaBreachesToday = breached;
+    } catch {
+      slaCompliancePercent = null;
+    }
+
     return {
       summary: {
         totalBookings: row.total_bookings || 0,
         activeBookings: row.active_bookings || 0,
         completedBookings: row.completed_bookings || 0,
         cancelledBookings: row.cancelled_bookings || 0,
+        slaCompliancePercent,
+        slaBreaches: slaBreachesToday,
       },
     };
   }
