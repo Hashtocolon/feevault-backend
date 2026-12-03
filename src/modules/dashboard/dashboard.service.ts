@@ -40,47 +40,38 @@ export class DashboardService {
       };
     }
 
-    try {
-      const [total, active, completed, cancelled] = await Promise.all([
-        this.db.query(
-          `SELECT COUNT(*) FROM booking_quotes WHERE customer_id::text = $1`,
-          [userId],
-        ),
-        this.db.query(
-          `SELECT COUNT(*) FROM booking_quotes
-           WHERE customer_id::text = $1 AND status IN ('CONFIRMED','DRIVER_ASSIGNED','IN_TRANSIT','searching','assigned','in_transit')`,
-          [userId],
-        ),
-        this.db.query(
-          `SELECT COUNT(*) FROM booking_quotes
-           WHERE customer_id::text = $1 AND status IN ('DELIVERED','completed')`,
-          [userId],
-        ),
-        this.db.query(
-          `SELECT COUNT(*) FROM booking_quotes
-           WHERE customer_id::text = $1 AND status IN ('CANCELLED','cancelled')`,
-          [userId],
-        ),
-      ]);
+    const res = await this.db.query(
+      `SELECT
+         COUNT(*)::int AS total_bookings,
+         COUNT(*) FILTER (
+           WHERE LOWER(b.status::text) IN (
+             'confirmed','driver_assigned','in_transit','en_route',
+             'searching','assigned','at_pickup','loading','unloading'
+           )
+         )::int AS active_bookings,
+         COUNT(*) FILTER (
+           WHERE LOWER(b.status::text) IN ('delivered','completed')
+         )::int AS completed_bookings,
+         COUNT(*) FILTER (
+           WHERE LOWER(b.status::text) IN ('cancelled','canceled')
+         )::int AS cancelled_bookings
+       FROM bookings b
+       WHERE b.user_id = $1::uuid
+          OR b.customer_id IN (
+            SELECT id FROM customer_profiles WHERE user_id = $1::uuid
+          )`,
+      [userId],
+    );
 
-      return {
-        summary: {
-          totalBookings: parseInt(total.rows[0]?.count || '0', 10),
-          activeBookings: parseInt(active.rows[0]?.count || '0', 10),
-          completedBookings: parseInt(completed.rows[0]?.count || '0', 10),
-          cancelledBookings: parseInt(cancelled.rows[0]?.count || '0', 10),
-        },
-      };
-    } catch (e) {
-      return {
-        summary: {
-          totalBookings: 0,
-          activeBookings: 0,
-          completedBookings: 0,
-          cancelledBookings: 0,
-        },
-      };
-    }
+    const row = res.rows[0] || {};
+    return {
+      summary: {
+        totalBookings: row.total_bookings || 0,
+        activeBookings: row.active_bookings || 0,
+        completedBookings: row.completed_bookings || 0,
+        cancelledBookings: row.cancelled_bookings || 0,
+      },
+    };
   }
 
   async getActiveShipments(userId: string) {
@@ -88,50 +79,73 @@ export class DashboardService {
       return { totalActiveCount: 0, shipments: [] };
     }
 
-    try {
-      // Find customer profile id if exists
-      const profRes = await this.db.query(
-        `SELECT id FROM customer_profiles WHERE user_id::text = $1 LIMIT 1`,
-        [userId],
-      );
-      const customerId = profRes.rows[0]?.id;
+    const result = await this.db.query(
+      `SELECT
+         b.id,
+         b.booking_ref,
+         b.status::text AS status,
+         b.origin_city,
+         b.origin_address,
+         b.destination_city,
+         b.destination_address,
+         b.pickup_window_start,
+         b.scheduled_delivery_eta,
+         b.vehicle_class::text AS vehicle_class,
+         b.temp_band::text AS temp_band,
+         b.target_setpoint_c,
+         b.digital_seal_number,
+         b.is_seal_locked,
+         b.created_at
+       FROM bookings b
+       WHERE (
+         b.user_id = $1::uuid
+         OR b.customer_id IN (
+           SELECT id FROM customer_profiles WHERE user_id = $1::uuid
+         )
+       )
+       AND LOWER(b.status::text) IN (
+         'confirmed','driver_assigned','in_transit','en_route',
+         'searching','assigned','at_pickup','loading','unloading'
+       )
+       ORDER BY b.created_at DESC`,
+      [userId],
+    );
 
-      const result = await this.db.query(
-        `SELECT
-           bq.id,
-           bq.booking_ref,
-           bq.status,
-           bq.pickup_address,
-           bq.drop_address,
-           bq.scheduled_pickup_at,
-           bq.actual_pickup_at,
-           bq.vehicle_class,
-           bq.created_at
-         FROM booking_quotes bq
-         WHERE (bq.customer_id::text = $1 OR ($2::uuid IS NOT NULL AND bq.customer_id = $2))
-           AND bq.status IN ('CONFIRMED','DRIVER_ASSIGNED','IN_TRANSIT','searching','assigned','in_transit','at_pickup','loading')
-         ORDER BY bq.created_at DESC`,
-        [userId, customerId || null],
-      );
-
-      return {
-        totalActiveCount: result.rows.length,
-        shipments: result.rows.map((row) => ({
+    return {
+      totalActiveCount: result.rows.length,
+      shipments: result.rows.map((row) => {
+        const pickupObj = {
+          city: row.origin_city || null,
+          line1: row.origin_address || null,
+        };
+        const dropObj = {
+          city: row.destination_city || null,
+          line1: row.destination_address || null,
+        };
+        return {
           id: row.id,
           bookingRef: row.booking_ref,
+          booking_ref: row.booking_ref,
           status: row.status,
-          pickupAddress: row.pickup_address,
-          dropAddress: row.drop_address,
-          scheduledPickupAt: row.scheduled_pickup_at,
-          actualPickupAt: row.actual_pickup_at,
+          originCity: row.origin_city,
+          destinationCity: row.destination_city,
+          pickupAddress: pickupObj,
+          pickup_address: pickupObj,
+          dropAddress: dropObj,
+          drop_address: dropObj,
+          scheduledPickupAt: row.pickup_window_start,
+          scheduled_pickup_at: row.pickup_window_start,
+          scheduledDeliveryEta: row.scheduled_delivery_eta,
           vehicleClass: row.vehicle_class,
+          vehicle_class: row.vehicle_class,
+          tempBand: row.temp_band,
+          targetSetpointC: row.target_setpoint_c != null ? Number(row.target_setpoint_c) : null,
+          digitalSealNumber: row.digital_seal_number,
+          isSealLocked: Boolean(row.is_seal_locked),
           createdAt: row.created_at,
-        })),
-      };
-    } catch (err) {
-      console.warn('Dashboard active shipments query error:', err.message);
-      return { totalActiveCount: 0, shipments: [] };
-    }
+        };
+      }),
+    };
   }
 
   // SCREEN 13 - API 1: Fetch Filtered Shipments
