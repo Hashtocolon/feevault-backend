@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CustomerModule } from './modules/customer/customer.module';
+import { SavedLocationsModule } from './modules/saved-locations/saved-locations.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DriverModule } from './modules/driver/driver.module';
 import { CargoModule } from './modules/cargo/cargo.module';
@@ -48,6 +49,7 @@ import { AdminGovernanceModule } from './modules/admin_governance/admin_governan
     DatabaseModule,
     AuthModule,
     CustomerModule,
+    SavedLocationsModule,
     BookingsModule,
     DriverModule,
     CargoModule,
