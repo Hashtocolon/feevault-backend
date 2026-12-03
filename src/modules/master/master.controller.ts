@@ -1,36 +1,33 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
 import { MasterService } from './master.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 @Controller('master')
+@UseGuards(JwtAuthGuard)
 export class MasterController {
   constructor(private readonly masterService: MasterService) {}
 
-  @UseGuards(JwtAuthGuard)
   @Get('hiring-models')
-  async getAvailableHiringModels() {
-    return this.masterService.getAvailableHiringModels();
+  getAvailableHiringModels(@Req() req: any) {
+    return this.masterService.getAvailableHiringModels(req.user.id); // check your JWT payload field
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('serviceability')
-  async checkServiceability(
+  checkServiceability(
     @Query('originPincode') originPincode: string,
     @Query('destinationPincode') destinationPincode: string,
+    @Query('serviceType') serviceType = 'FTL',
   ) {
-    return this.masterService.checkServiceability(originPincode, destinationPincode);
+    return this.masterService.checkServiceability(originPincode, destinationPincode, serviceType);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('vehicle-classes')
-  async getVehicleClasses(@Query('hiringModel') hiringModel?: string) {
+  getVehicleClasses(@Query('hiringModel') hiringModel?: string) {
     return this.masterService.getVehicleClasses(hiringModel);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('temp-bands')
-  async getTemperatureBands() {
-    return this.masterService.getTemperatureBands();
+  getTemperatureBands(@Query('vehicleClassId') vehicleClassId?: string) {
+    return this.masterService.getTemperatureBands(vehicleClassId);
   }
 }
-
