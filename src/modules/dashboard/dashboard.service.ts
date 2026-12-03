@@ -132,11 +132,28 @@ export class DashboardService {
          b.scheduled_delivery_eta,
          b.vehicle_class::text AS vehicle_class,
          b.temp_band::text AS temp_band,
+         b.sla_min_temp_c,
+         b.sla_max_temp_c,
          b.target_setpoint_c,
          b.digital_seal_number,
          b.is_seal_locked,
-         b.created_at
+         b.created_at,
+         d.full_name AS driver_name,
+         d.mobile_number AS driver_phone,
+         d.hygiene_grade::text AS driver_hygiene_grade,
+         v.registration_number AS vehicle_number,
+         ts.chamber_temp_c AS live_temp_c,
+         ts.recorded_at AS live_temp_at
        FROM bookings b
+       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+       LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
+       LEFT JOIN LATERAL (
+         SELECT chamber_temp_c, recorded_at
+         FROM telematics_snapshots
+         WHERE booking_id = b.id
+         ORDER BY recorded_at DESC
+         LIMIT 1
+       ) ts ON TRUE
        WHERE (
          b.user_id = $1::uuid
          OR b.customer_id IN (
@@ -151,6 +168,13 @@ export class DashboardService {
       [userId],
     );
 
+    const maskPhone = (p?: string | null) => {
+      if (!p) return null;
+      const d = p.replace(/\D/g, '').slice(-10);
+      if (d.length < 10) return p;
+      return `+91 ${d.slice(0, 2)}XXX XX${d.slice(-3)}`;
+    };
+
     return {
       totalActiveCount: result.rows.length,
       shipments: result.rows.map((row) => {
@@ -162,6 +186,27 @@ export class DashboardService {
           city: row.destination_city || null,
           line1: row.destination_address || null,
         };
+        const liveTemp =
+          row.live_temp_c != null
+            ? Number(row.live_temp_c)
+            : row.target_setpoint_c != null
+            ? Number(row.target_setpoint_c)
+            : null;
+        const minT = row.sla_min_temp_c != null ? Number(row.sla_min_temp_c) : null;
+        const maxT = row.sla_max_temp_c != null ? Number(row.sla_max_temp_c) : null;
+        const tempStatus =
+          liveTemp !== null && minT !== null && maxT !== null
+            ? liveTemp >= minT && liveTemp <= maxT
+              ? 'safe'
+              : 'excursion'
+            : 'safe';
+        const freshnessSec = row.live_temp_at
+          ? Math.max(0, Math.round((Date.now() - new Date(row.live_temp_at).getTime()) / 1000))
+          : 0;
+        const gradeRaw = row.driver_hygiene_grade
+          ? String(row.driver_hygiene_grade).replace(/^grade_/i, '').toUpperCase()
+          : null;
+
         return {
           id: row.id,
           bookingRef: row.booking_ref,
@@ -180,8 +225,23 @@ export class DashboardService {
           vehicle_class: row.vehicle_class,
           tempBand: row.temp_band,
           targetSetpointC: row.target_setpoint_c != null ? Number(row.target_setpoint_c) : null,
+          currentTempC: liveTemp,
+          tempStatus,
           digitalSealNumber: row.digital_seal_number,
           isSealLocked: Boolean(row.is_seal_locked),
+          telematics: {
+            dataFreshnessSeconds: freshnessSec,
+            isDualSyncActive: Boolean(row.live_temp_at),
+            digitalSealNumber: row.digital_seal_number || null,
+            isSealLocked: Boolean(row.is_seal_locked),
+          },
+          driver: {
+            name: row.driver_name || null,
+            vehicleNumber: row.vehicle_number || null,
+            vehicleClass: row.vehicle_class || null,
+            phoneMasked: maskPhone(row.driver_phone),
+            hygieneGrade: gradeRaw,
+          },
           createdAt: row.created_at,
         };
       }),
