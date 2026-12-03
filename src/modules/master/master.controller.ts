@@ -13,6 +13,11 @@ getAvailableHiringModels(@Req() req: any) {
   return this.masterService.getAvailableHiringModels(userId);
 }
 
+@Get('cargo-categories')
+getCargoCategories() {
+  return this.masterService.getCargoCategories();
+}
+
   @Get('serviceability')
   checkServiceability(
     @Query('originPincode') originPincode: string,

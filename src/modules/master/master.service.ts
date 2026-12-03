@@ -129,6 +129,23 @@ export class MasterService {
     };
   }
 
+
+  async getCargoCategories() {
+  const result = await this.db.query(
+    `SELECT code, name, default_temp_band, is_strong_odour
+     FROM cargo_categories
+     WHERE is_active = true AND is_visible = true
+     ORDER BY sort_order ASC`,
+  );
+  const categories = result.rows.map((r) => ({
+    id: r.code,
+    label: r.name,
+    defaultTempBand: r.default_temp_band,
+    isStrongOdour: r.is_strong_odour,
+  }));
+  return { categories };
+}
+
   async getVehicleClasses(_hiringModel?: string) {
     const [classes, bands] = await Promise.all([
       this.db.query(
