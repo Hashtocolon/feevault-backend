@@ -10,7 +10,7 @@ export class CargoController {
 
   @Post('compatibility-check')
   @HttpCode(200)
-  check(@Body() dto: CompatibilityCheckDto) {
+  check(@Body() dto: CompatibilityCheckDto): Promise<any> {
     return this.cargoService.checkCargoCompatibility(dto);
   }
 }
