@@ -9,7 +9,6 @@ export class MasterController {
 
  @Get('hiring-models')
 getAvailableHiringModels(@Req() req: any) {
-  console.log('JWT user:', req.user);
   const userId = req.user?.id ?? req.user?.userId ?? req.user?.sub;
   return this.masterService.getAvailableHiringModels(userId);
 }

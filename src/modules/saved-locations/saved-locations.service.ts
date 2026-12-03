@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException,ConflictException } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 import { CreateSavedLocationDto, UpdateSavedLocationDto } from './dto/saved-locations.dto';
 
@@ -50,23 +50,35 @@ export class SavedLocationsService {
   }
 
   async create(userId: string, dto: CreateSavedLocationDto) {
-    const customerId = await this.customerId(userId);
-    const r = await this.db.query(
-      `INSERT INTO saved_locations
-         (customer_id, user_id, label, location_type, address, pincode, city, state,
-          contact_person, contact_phone, gate_dock_number, access_instructions,
-          latitude, longitude)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-       RETURNING ${COLUMNS}`,
-      [
-        customerId, userId, dto.label, dto.type ?? 'warehouse', dto.address,
-        dto.pincode, dto.city ?? null, dto.state ?? null, dto.contactPerson,
-        dto.contactPhone, dto.gateDockNumber ?? null, dto.accessNotes ?? null,
-        dto.latitude, dto.longitude,
-      ],
-    );
-    return this.map(r.rows[0]);
+  const customerId = await this.customerId(userId);
+
+  const duplicate = await this.db.query(
+    `SELECT id FROM saved_locations
+     WHERE customer_id = $1 AND is_active = true
+       AND pincode = $2
+       AND lower(trim(address)) = lower(trim($3))`,
+    [customerId, dto.pincode, dto.address],
+  );
+  if (duplicate.rows.length) {
+    throw new ConflictException('This address is already saved');
   }
+
+  const r = await this.db.query(
+    `INSERT INTO saved_locations
+       (customer_id, user_id, label, location_type, address, pincode, city, state,
+        contact_person, contact_phone, gate_dock_number, access_instructions,
+        latitude, longitude)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     RETURNING ${COLUMNS}`,
+    [
+      customerId, userId, dto.label, dto.type ?? 'warehouse', dto.address,
+      dto.pincode, dto.city ?? null, dto.state ?? null, dto.contactPerson,
+      dto.contactPhone, dto.gateDockNumber ?? null, dto.accessNotes ?? null,
+      dto.latitude, dto.longitude,
+    ],
+  );
+  return this.map(r.rows[0]);
+}
 
   async update(userId: string, id: string, dto: UpdateSavedLocationDto) {
     const customerId = await this.customerId(userId);
