@@ -3,7 +3,7 @@ import {
   Post, Put, Req, UseGuards,
 } from '@nestjs/common';
 import { SavedLocationsService } from './saved-locations.service';
-import { CreateSavedLocationDto, UpdateSavedLocationDto } from './saved-locations.dto';
+import { CreateSavedLocationDto, UpdateSavedLocationDto } from './dto/saved-locations.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 @Controller('customer/saved-locations')

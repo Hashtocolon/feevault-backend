@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
-import { CreateSavedLocationDto, UpdateSavedLocationDto } from './saved-locations.dto';
+import { CreateSavedLocationDto, UpdateSavedLocationDto } from './dto/saved-locations.dto';
 
 const COLUMNS = `id, label, location_type, address, pincode, city, state,
                  contact_person, contact_phone, gate_dock_number,
