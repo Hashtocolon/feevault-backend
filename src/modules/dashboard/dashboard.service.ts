@@ -190,8 +190,8 @@ export class DashboardService {
           row.live_temp_c != null
             ? Number(row.live_temp_c)
             : row.target_setpoint_c != null
-            ? Number(row.target_setpoint_c)
-            : null;
+              ? Number(row.target_setpoint_c)
+              : null;
         const minT = row.sla_min_temp_c != null ? Number(row.sla_min_temp_c) : null;
         const maxT = row.sla_max_temp_c != null ? Number(row.sla_max_temp_c) : null;
         const tempStatus =
@@ -819,13 +819,20 @@ export class DashboardService {
       throw new NotFoundException('Invalid export download link.');
     }
 
-    const parts = decoded.split('.');
-
-    if (parts.length !== 4) {
+    const lastDot = decoded.lastIndexOf('.');
+    if (lastDot === -1) {
       throw new NotFoundException('Invalid export download link.');
     }
-
-    const [fileId, expiresText, fileName, signature] = parts;
+    const signature = decoded.slice(lastDot + 1);
+    const payload = decoded.slice(0, lastDot);
+    const firstDot = payload.indexOf('.');
+    const secondDot = payload.indexOf('.', firstDot + 1);
+    if (firstDot === -1 || secondDot === -1) {
+      throw new NotFoundException('Invalid export download link.');
+    }
+    const fileId = payload.slice(0, firstDot);
+    const expiresText = payload.slice(firstDot + 1, secondDot);
+    const fileName = payload.slice(secondDot + 1);
 
     if (
       !/^[0-9a-f-]{36}$/i.test(fileId) ||
@@ -834,8 +841,6 @@ export class DashboardService {
     ) {
       throw new NotFoundException('Invalid export download link.');
     }
-
-    const payload = `${fileId}.${expiresText}.${fileName}`;
 
     const expectedSignature = createHmac('sha256', secret)
       .update(payload)
