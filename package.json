@@ -24,6 +24,7 @@
     "@nestjs/platform-socket.io": "^12.6.3",
     "@nestjs/swagger": "^11.0.3",
     "@nestjs/websockets": "^12.6.3",
+    "agora-token": "^2.0.7",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",

@@ -5,7 +5,9 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { RtcTokenBuilder, RtcRole } from 'agora-token';
 import { PhonePeService } from '../bookings/phonepe.service';
 import { TripChatGateway } from './trip-chat.gateway';
 import {
@@ -347,19 +349,44 @@ export class DispatchService {
 
     const getAgoraUid = (id: string) => {
       const hash = crypto.createHash('sha256').update(String(id)).digest();
-      return hash.readUInt32BE(0) || 1;
+      return (hash.readUInt32BE(0) % 2147483647) || 1;
     };
 
-    const uid = getAgoraUid(userId || 'customer');
-    const peerUid = booking.driver_user_id
-      ? getAgoraUid(booking.driver_user_id)
-      : (uid === 10001 ? 10002 : 10001);
+    const uid = getAgoraUid(userId);
+    const peerUid = getAgoraUid(booking.driver_user_id || booking.assigned_driver_id);
 
-    const appId = process.env.AGORA_APP_ID || 'agora-app-id-dev-placeholder';
+    const appId = process.env.AGORA_APP_ID || '';
+    const appCertificate = process.env.AGORA_APP_CERTIFICATE || '';
     const expiresInSeconds = 3600;
 
-    const tokenPayload = `${appId}:${channelName}:${uid}:${Date.now() + expiresInSeconds * 1000}`;
-    const rtcToken = Buffer.from(tokenPayload).toString('base64');
+    if (!appId || !appCertificate) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new ServiceUnavailableException({
+          code: 'AGORA_NOT_CONFIGURED',
+          message: 'Voice calling is not configured on the server.',
+        });
+      }
+      const devAppId = appId || 'agora-app-id-dev-placeholder';
+      const tokenPayload = `${devAppId}:${channelName}:${uid}:${Date.now() + expiresInSeconds * 1000}`;
+      return {
+        agoraAppId: devAppId,
+        channelName,
+        rtcToken: Buffer.from(tokenPayload).toString('base64'),
+        uid,
+        peerUid,
+        expiresInSeconds,
+      };
+    }
+
+    const rtcToken = RtcTokenBuilder.buildTokenWithUid(
+      appId,
+      appCertificate,
+      channelName,
+      uid,
+      RtcRole.PUBLISHER,
+      expiresInSeconds,
+      expiresInSeconds,
+    );
 
     return {
       agoraAppId: appId,
