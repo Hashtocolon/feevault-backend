@@ -7,6 +7,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { PhonePeService } from '../bookings/phonepe.service';
+import { TripChatGateway } from './trip-chat.gateway';
 import {
   interval,
   from,
@@ -32,6 +33,7 @@ export class DispatchService {
     private readonly db: DatabaseService,
     @Inject(forwardRef(() => PhonePeService))
     private readonly phonePeService: PhonePeService,
+    private readonly tripChatGateway: TripChatGateway,
   ) {}
 
   // only the owner of the booking can read or change it
@@ -479,6 +481,13 @@ export class DispatchService {
     );
 
     const message = result.rows[0];
+    this.tripChatGateway.emitMessage(bookingRow.id, {
+      messageId: message.id,
+      senderType: 'customer',
+      text: cleanText,
+      status: 'sent',
+      sentAt: message.sent_at,
+    });
 
     return {
       messageId: message.id,

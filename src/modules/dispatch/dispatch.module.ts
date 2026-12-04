@@ -5,6 +5,7 @@ import {
   TripAnalyticsController,
 } from './dispatch.controller';
 import { DispatchService } from './dispatch.service';
+import { TripChatGateway } from './trip-chat.gateway';
 
 @Module({
   imports: [forwardRef(() => BookingsModule)],
@@ -12,7 +13,7 @@ import { DispatchService } from './dispatch.service';
     DispatchController,
     TripAnalyticsController,
   ],
-  providers: [DispatchService],
-  exports: [DispatchService],
+  providers: [DispatchService, TripChatGateway],
+  exports: [DispatchService, TripChatGateway],
 })
 export class DispatchModule { }
