@@ -400,48 +400,63 @@ export class DispatchService {
     };
   }
 
-  async getChatMessages(bookingId: string, userId: string) {
+  async getChatMessages(
+    bookingId: string,
+    userId: string,
+    limit = 50,
+    before?: string,
+  ) {
     const booking = await this.resolveBooking(bookingId, userId);
     if (!booking) {
       throw new NotFoundException('Booking not found for this customer.');
     }
 
-    let messages: any[] = [];
-    try {
-      const msgRes = await this.db.query(
-        `SELECT
-           m.id,
-           m.sender_type,
-           m.message_text,
-           m.sent_at,
-           CASE
-             WHEN LOWER(m.sender_type) = 'driver' THEN COALESCE(d.full_name, 'Driver')
-             ELSE 'Customer'
-           END AS sender_name
-         FROM trip_chat_messages m
-         LEFT JOIN bookings b ON b.id = m.booking_id
-         LEFT JOIN drivers d ON d.id = b.assigned_driver_id
-         WHERE m.booking_id = $1
-         ORDER BY m.sent_at ASC`,
-        [booking.id],
-      );
-      messages = msgRes.rows;
-    } catch (e) {
-      try {
-        const fallback = await this.db.query(
-          `SELECT id, sender_role AS sender_type, message AS message_text, sent_at
-           FROM chat_messages
-           WHERE booking_id = $1
-           ORDER BY sent_at ASC`,
-          [booking.id],
-        );
-        messages = fallback.rows;
-      } catch (err) { }
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+    const canSend = !['draft', 'searching', 'escalated_to_ops', 'cancelled', 'failed_delivery', 'delivered', 'completed'].includes(booking.status);
+
+    const params: any[] = [booking.id, safeLimit + 1];
+    let beforeClause = '';
+    if (before) {
+      params.push(before);
+      beforeClause = `AND m.sent_at < $${params.length}::timestamptz`;
     }
 
+    const msgRes = await this.db.query(
+      `SELECT
+         m.id AS "messageId",
+         LOWER(m.sender_type) AS sender,
+         CASE
+           WHEN LOWER(m.sender_type) = 'driver' THEN COALESCE(d.full_name, 'Driver')
+           ELSE COALESCE(u.full_name, 'Customer')
+         END AS "senderName",
+         m.message_text AS text,
+         m.sent_at AS "sentAt",
+         m.read_at AS "readAt"
+       FROM trip_chat_messages m
+       LEFT JOIN bookings b ON b.id = m.booking_id
+       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+       LEFT JOIN users u ON u.id = m.sender_id
+       WHERE m.booking_id = $1 ${beforeClause}
+       ORDER BY m.sent_at DESC
+       LIMIT $2`,
+      params,
+    );
+
+    const hasMore = msgRes.rows.length > safeLimit;
+    const messages = msgRes.rows.slice(0, safeLimit).reverse();
+
+    const unreadRes = await this.db.query(
+      `SELECT count(*)::int AS cnt
+       FROM trip_chat_messages
+       WHERE booking_id = $1 AND LOWER(sender_type) = 'driver' AND read_at IS NULL`,
+      [booking.id],
+    );
+
     return {
-      bookingId: booking.id,
-      bookingRef: booking.booking_ref,
+      tripId: booking.id,
+      canSend,
+      unreadCount: unreadRes.rows[0]?.cnt ?? 0,
+      hasMore,
       messages,
     };
   }
