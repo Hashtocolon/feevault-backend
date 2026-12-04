@@ -312,7 +312,7 @@ export class BookingCreateService {
       merchantUserId: customerId,
       amountMinor: total,
       mobileNumber: p.contactPhone,
-      redirectUrl: `${base}/api/v1/bookings/payment/status/${merchantTransactionId}`,
+      redirectUrl: `${base}/api/v1/bookings/payment/return/${merchantTransactionId}`,
       callbackUrl: `${base}/api/v1/bookings/payment/callback`,
     });
 

@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Body,
   Param,
@@ -65,6 +66,13 @@ export class BookingsController {
   async getPhonePePaymentStatus(@Param('merchantTransactionId') merchantTransactionId: string) {
     const r = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
     return { success: true, paymentStatus: r.paymentStatus, bookingRef: r.bookingRef };
+  }
+
+  @Get('bookings/payment/return/:merchantTransactionId')
+  @Header('Content-Type', 'text/html')
+  async paymentReturn(@Param('merchantTransactionId') id: string) {
+    await this.phonePeService.syncPaymentStatus(id);
+    return '<html><body style="font-family:sans-serif;text-align:center;padding:40px">Payment received. Please return to the ColdRoute app.</body></html>';
   }
 
   @Get('bookings/active')
