@@ -33,6 +33,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     this.logger.log('PostgreSQL Pool closed');
   }
 
+  async getClient() {
+    return this.pool.connect();
+  }
+
   async query<T extends QueryResultRow = any>(
     text: string,
     params?: any[],
