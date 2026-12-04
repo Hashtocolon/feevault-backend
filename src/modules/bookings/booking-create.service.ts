@@ -24,7 +24,7 @@ export class BookingCreateService {
     private readonly cargo: CargoService,
     private readonly compliance: ComplianceService,
     private readonly phonePe: PhonePeService,
-  ) {}
+  ) { }
 
   // all database changes of one booking run in one transaction
   private async tx<T>(fn: (c: any) => Promise<T>): Promise<T> {
@@ -273,7 +273,7 @@ export class BookingCreateService {
                weight_kg, declared_value_minor, dietary_flag, allergens, assigned_pickup_stop_id, assigned_drop_stop_id)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8::dietary_flag_type,$9::text[],$10,$11)`,
             [bookingId, l.category, l.description, l.packagingType, l.quantityCartons, l.weightKg,
-             l.declaredValueMinor, l.dietaryFlag, l.allergens, pickStop, dropStop],
+              l.declaredValueMinor, l.dietaryFlag, l.allergens, pickStop, dropStop],
           );
         }
 
@@ -336,8 +336,11 @@ export class BookingCreateService {
   async retryPayment(userId: string, bookingId: string) {
     const b = (
       await this.db.query(
-        `SELECT id, booking_ref, lr_number, status, payment_status, fare_total_minor
-         FROM bookings WHERE id = $1 AND customer_id = $2 LIMIT 1`,
+        `SELECT b.id, b.booking_ref, b.lr_number, b.status, b.payment_status, b.fare_total_minor
+         FROM bookings b
+         JOIN customer_profiles cp ON cp.id = b.customer_id
+         WHERE b.id = $1 AND cp.user_id = $2
+         LIMIT 1`,
         [bookingId, userId],
       )
     ).rows[0];
