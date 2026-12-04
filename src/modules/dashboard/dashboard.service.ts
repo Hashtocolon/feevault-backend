@@ -291,7 +291,7 @@ export class DashboardService {
       page < 1 ||
       !Number.isInteger(limit) ||
       limit < 1 ||
-      limit > 100
+      limit > 50
     ) {
       throw new BadRequestException('Invalid pagination values.');
     }
@@ -310,7 +310,7 @@ export class DashboardService {
               THEN 'disputed'
 
             WHEN LOWER(b.status::text) IN
-              ('in_transit', 'en_route')
+              ('at_pickup', 'loading', 'in_transit', 'en_route', 'at_checkpoint', 'at_delivery', 'failed_delivery')
               THEN 'in_transit'
 
             WHEN LOWER(b.status::text) IN
@@ -325,8 +325,9 @@ export class DashboardService {
           END AS shipment_status
 
         FROM bookings b
-        WHERE
-          b.user_id::text = $1
+        WHERE LOWER(b.status::text) <> 'draft'
+          AND (
+            b.user_id::text = $1
           OR EXISTS (
             SELECT 1
             FROM customer_profiles cp
