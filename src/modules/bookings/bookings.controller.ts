@@ -9,40 +9,33 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { BookingsService } from './bookings.service';
+import { QuotesService } from './quotes.service';
+import { BookingCreateService } from './booking-create.service';
+import { GenerateQuoteDto } from './dto/quote.dto';
+import { CreateBookingDto } from './dto/create-booking.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @Controller()
 export class BookingsController {
-  constructor(private readonly bookingsService: BookingsService) {}
+  constructor(
+    private readonly bookingsService: BookingsService,
+    private readonly quotesService: QuotesService,
+    private readonly bookingCreateService: BookingCreateService,
+  ) {}
 
   @Post('quotes/generate')
   @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.OK)
-  async generateQuote(
-    @CurrentUser('userId') userId: string,
-    @Body() body: any,
-  ) {
-    const data = await this.bookingsService.generateQuote(userId, body);
-    return {
-      success: true,
-      data,
-    };
+  @HttpCode(200)
+  generateQuote(@CurrentUser('userId') userId: string, @Body() dto: GenerateQuoteDto) {
+    return this.quotesService.generate(userId, dto);
   }
 
   @Post('bookings/create')
   @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.CREATED)
-  async createBooking(
-    @CurrentUser('userId') userId: string,
-    @Body() body: any,
-  ) {
-    const data = await this.bookingsService.createBooking(userId, body);
-    return {
-      success: true,
-      message: 'Booking created and dispatch wave initiated',
-      ...data,
-    };
+  @HttpCode(201)
+  createBooking(@CurrentUser('userId') userId: string, @Body() dto: CreateBookingDto) {
+    return this.bookingCreateService.create(userId, dto);
   }
 
   @Get('bookings/active')
