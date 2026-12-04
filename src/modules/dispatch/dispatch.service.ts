@@ -60,7 +60,7 @@ export class DispatchService {
       `INSERT INTO booking_dispatch_waves
          (booking_id, booking_ref, current_wave, wave_started_at, wave_expires_at,
           wave_timeout_seconds, eligible_drivers_count, status)
-       SELECT $1, $2, 1, NOW(), NOW() + ($3 || ' seconds')::interval, $3, $4, 'active'
+       SELECT $1, $2, 1, NOW(), NOW() + ($3 || ' seconds')::interval, $3::int, $4, 'active'
        WHERE NOT EXISTS (SELECT 1 FROM booking_dispatch_waves WHERE booking_id = $1)`,
       [bookingId, b.booking_ref, WAVE_SECONDS, eligible],
     );
