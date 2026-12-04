@@ -685,7 +685,7 @@ export class DashboardService {
         search: '',
         dateRange: filters.dateRange || 'all',
         page: String(page),
-        limit: '100',
+        limit: '50',
       });
 
       shipments.push(...result.shipments);
