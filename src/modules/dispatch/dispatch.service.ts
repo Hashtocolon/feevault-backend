@@ -273,6 +273,12 @@ export class DispatchService {
     }
 
     const row = confRes.rows[0];
+    if (['cancelled', 'failed_delivery'].includes(row.status)) {
+      throw new ConflictException({
+        code: 'BOOKING_CANCELLED',
+        message: 'This booking has been cancelled.',
+      });
+    }
     if (['draft', 'searching', 'escalated_to_ops'].includes(row.status) || !row.driver_name) {
       throw new ConflictException({
         code: 'NOT_ASSIGNED_YET',
