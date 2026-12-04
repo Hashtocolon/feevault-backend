@@ -61,9 +61,10 @@ export class BookingsController {
   }
 
   @Get('bookings/payment/status/:merchantTransactionId')
+  @UseGuards(JwtAuthGuard)
   async getPhonePePaymentStatus(@Param('merchantTransactionId') merchantTransactionId: string) {
-    const result = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
-    return { success: true, ...result };
+    const r = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
+    return { success: true, paymentStatus: r.paymentStatus, bookingRef: r.bookingRef };
   }
 
   @Get('bookings/active')
