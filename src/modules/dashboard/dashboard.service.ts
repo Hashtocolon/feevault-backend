@@ -334,6 +334,7 @@ export class DashboardService {
             WHERE cp.id = b.customer_id
               AND cp.user_id::text = $1
           )
+        )
       )
     `;
 
