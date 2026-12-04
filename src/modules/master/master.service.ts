@@ -218,4 +218,26 @@ export class MasterService {
     });
     return { tempBands };
   }
+
+  async getPackagingTypes() {
+    return {
+      packagingTypes: [
+        { id: 'insulated_cartons', label: 'Insulated Cartons' },
+        { id: 'euro_pallets', label: 'Euro Pallets' },
+        { id: 'hdpe_crates', label: 'HDPE Crates' },
+        { id: 'corrugated_master_boxes', label: 'Corrugated Master Boxes' },
+      ],
+    };
+  }
+
+  async getDietaryFlags() {
+    return {
+      dietaryFlags: [
+        { id: 'vegetarian', label: 'Vegetarian' },
+        { id: 'non_vegetarian', label: 'Non Vegetarian' },
+        { id: 'jain', label: 'Jain' },
+        { id: 'halal', label: 'Halal' },
+      ],
+    };
+  }
 }

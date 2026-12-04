@@ -36,4 +36,14 @@ getCargoCategories() {
   getTemperatureBands(@Query('vehicleClassId') vehicleClassId?: string) {
     return this.masterService.getTemperatureBands(vehicleClassId);
   }
+
+  @Get('packaging-types')
+  getPackagingTypes() {
+    return this.masterService.getPackagingTypes();
+  }
+
+  @Get('dietary-flags')
+  getDietaryFlags() {
+    return this.masterService.getDietaryFlags();
+  }
 }
