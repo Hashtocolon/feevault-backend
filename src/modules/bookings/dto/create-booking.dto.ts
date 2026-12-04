@@ -55,7 +55,7 @@ export class StatutoryDto {
 }
 
 export class PaymentDto {
-  @IsIn(['business_credit']) terms: string;   // PhonePe options come with the payment screens
+  @IsIn(['phonepe', 'phonepe_upi', 'phonepe_card', 'phonepe_netbanking']) terms: string;
 }
 
 export class CreateBookingDto {

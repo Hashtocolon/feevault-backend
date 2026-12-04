@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'cryp
 import { DatabaseService } from '../../database/database.service';
 import { CargoService } from '../cargo/cargo.service';
 import { ComplianceService } from '../compliance/compliance.service';
+import { PhonePeService } from './phonepe.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 
 const IST = '+05:30';
@@ -22,6 +23,7 @@ export class BookingCreateService {
     private readonly db: DatabaseService,
     private readonly cargo: CargoService,
     private readonly compliance: ComplianceService,
+    private readonly phonePe: PhonePeService,
   ) {}
 
   // all database changes of one booking run in one transaction
@@ -40,7 +42,7 @@ export class BookingCreateService {
     }
   }
 
-  private response(b: any, shareUrl?: string) {
+  private response(b: any, shareUrl?: string, payment?: { merchantTransactionId: string; paymentUrl: string | null }) {
     return {
       bookingId: b.id,
       bookingNumber: b.booking_ref,
@@ -48,7 +50,8 @@ export class BookingCreateService {
       status: b.status,
       dispatchWave: { waveNumber: 1, timerSeconds: 90, eligibleDriversCount: null }, // matching engine not written yet
       ...(shareUrl ? { shareUrl } : {}),
-      nextScreen: 'searching',
+      ...(payment ? { payment } : {}),
+      nextScreen: payment?.paymentUrl ? 'payment' : 'searching',
     };
   }
 
@@ -217,20 +220,6 @@ export class BookingCreateService {
         );
         if (!claim.rows.length) throw new ConflictException({ code: 'QUOTE_USED', message: 'This quote was already used or has expired.' });
 
-        // credit: check and reserve
-        const cr = await c.query(
-          `SELECT id, credit_limit_minor, utilised_credit_minor FROM credit_accounts
-           WHERE customer_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
-          [customerId],
-        );
-        if (!cr.rows.length) throw fail('CREDIT_NOT_AVAILABLE', 'You do not have an approved credit account.');
-        const available = Number(cr.rows[0].credit_limit_minor) - Number(cr.rows[0].utilised_credit_minor);
-        if (available < total) throw fail('CREDIT_LIMIT_EXCEEDED', 'Your available credit is not enough for this booking.');
-        await c.query(
-          `UPDATE credit_accounts SET utilised_credit_minor = utilised_credit_minor + $1, updated_at = NOW() WHERE id = $2`,
-          [total, cr.rows[0].id],
-        );
-
         const seq = String((await c.query(`SELECT nextval('booking_number_seq') AS n`)).rows[0].n).padStart(5, '0');
         const year = new Date().getFullYear();
         bookingRef = `CR-${year}-${seq}`;
@@ -259,7 +248,7 @@ export class BookingCreateService {
           ['fare_base_minor', fareBase], ['fare_reefer_surcharge_minor', fareReefer],
           ['fare_tolls_minor', fareTolls], ['fare_gst_minor', fareGst], ['fare_other_minor', fareOther],
           ['fare_total_minor', total], ['fare_lines_json', JSON.stringify(lines), 'jsonb'],
-          ['payment_method', dto.payment.terms], ['payment_status', 'credit_reserved'],
+          ['payment_method', dto.payment.terms], ['payment_status', 'pending'],
           ['idempotency_key', dto.idempotencyKey],
         ];
         await c.query(
@@ -317,10 +306,21 @@ export class BookingCreateService {
 
     await this.sendDeliveryOtp(d.consigneePhone, otp, bookingRef);
 
-    const base = process.env.PUBLIC_BASE_URL;
+    const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
+    const merchantTransactionId = `TXN_${bookingRef.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`;
+    const payment = await this.phonePe.initiatePayment({
+      merchantTransactionId,
+      merchantUserId: customerId,
+      amountMinor: total,
+      mobileNumber: p.contactPhone,
+      redirectUrl: `${base}/api/v1/bookings/payment/status/${merchantTransactionId}`,
+      callbackUrl: `${base}/api/v1/bookings/payment/callback`,
+    });
+
     return this.response(
       { id: bookingId, booking_ref: bookingRef, lr_number: lrNumber, status: 'searching' },
-      base ? `${base}/api/v1/consignee/portal?token=${shareToken}` : undefined,
+      process.env.PUBLIC_BASE_URL ? `${process.env.PUBLIC_BASE_URL}/api/v1/consignee/portal?token=${shareToken}` : undefined,
+      { merchantTransactionId: payment.merchantTransactionId, paymentUrl: payment.paymentUrl },
     );
   }
 }
