@@ -336,7 +336,7 @@ export class BookingCreateService {
   async retryPayment(userId: string, bookingId: string) {
     const b = (
       await this.db.query(
-        `SELECT id, booking_ref, lr_number, status, payment_status, fare_total_minor, pickup_contact_phone
+        `SELECT id, booking_ref, lr_number, status, payment_status, fare_total_minor
          FROM bookings WHERE id = $1 AND customer_id = $2 LIMIT 1`,
         [bookingId, userId],
       )
@@ -355,7 +355,6 @@ export class BookingCreateService {
       merchantTransactionId,
       merchantUserId: userId,
       amountMinor: Number(b.fare_total_minor),
-      mobileNumber: b.pickup_contact_phone || undefined,
       redirectUrl: `${base}/api/v1/bookings/payment/return/${merchantTransactionId}`,
       callbackUrl: `${base}/api/v1/bookings/payment/callback`,
     });
