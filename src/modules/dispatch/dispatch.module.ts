@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
+import { BookingsModule } from '../bookings/bookings.module';
 import {
   DispatchController,
   TripAnalyticsController,
@@ -6,6 +7,7 @@ import {
 import { DispatchService } from './dispatch.service';
 
 @Module({
+  imports: [forwardRef(() => BookingsModule)],
   controllers: [
     DispatchController,
     TripAnalyticsController,

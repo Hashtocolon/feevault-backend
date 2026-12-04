@@ -1,9 +1,12 @@
 import {
   Injectable,
+  Inject,
+  forwardRef,
   NotFoundException,
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { PhonePeService } from '../bookings/phonepe.service';
 import {
   interval,
   from,
@@ -25,7 +28,11 @@ const formatInr = (minor: number) =>
 
 @Injectable()
 export class DispatchService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Inject(forwardRef(() => PhonePeService))
+    private readonly phonePeService: PhonePeService,
+  ) {}
 
   // only the owner of the booking can read or change it
   private async own(bookingId: string, userId: string) {
@@ -163,7 +170,20 @@ export class DispatchService {
         `UPDATE bookings SET refund_status = 'refund_initiated', refund_amount_minor = $2 WHERE id = $1`,
         [bookingId, refundMinor],
       );
-      // TODO: call the PhonePe refund API here.
+      if (b.merchant_transaction_id) {
+        const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
+        try {
+          await this.phonePeService.initiateRefund({
+            merchantTransactionId: `RFD_${b.booking_ref.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`,
+            originalTransactionId: b.merchant_transaction_id,
+            merchantUserId: userId,
+            amountMinor: refundMinor,
+            callbackUrl: `${base}/api/v1/bookings/payment/callback`,
+          });
+        } catch (err) {
+          console.error('PhonePe refund failed:', err);
+        }
+      }
     }
 
     return {
