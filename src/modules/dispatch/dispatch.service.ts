@@ -234,19 +234,15 @@ export class DispatchService {
       throw new BadRequestException('A valid booking ID is required.');
     }
 
-    // 1. Try finding in bookings table first
     const confRes = await this.db.query(
       `SELECT
          b.id,
          b.booking_ref,
          b.lr_number,
          b.status,
-         b.sub_status_label,
          b.target_setpoint_c,
          b.is_precooling_passed,
          b.precooling_verified_temp_c,
-         b.pickup_window_start,
-         d.id AS driver_id,
          d.full_name AS driver_name,
          d.avatar_url,
          d.hygiene_grade,
@@ -254,82 +250,58 @@ export class DispatchService {
          d.trips_completed,
          v.registration_number,
          v.vehicle_class,
-         ts.chamber_temp_c,
-         ts.probe_temp_c,
-         ts.recorded_at
+         vc.class_name AS vehicle_class_name,
+         ts.chamber_temp_c
        FROM bookings b
+       JOIN customer_profiles cp ON cp.id = b.customer_id
        LEFT JOIN drivers d ON d.id = b.assigned_driver_id
        LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
+       LEFT JOIN admin_vehicle_classes vc ON vc.id = v.vehicle_class
        LEFT JOIN LATERAL (
-         SELECT chamber_temp_c, probe_temp_c, recorded_at
+         SELECT chamber_temp_c
          FROM telematics_snapshots
          WHERE booking_id = b.id
          ORDER BY recorded_at DESC
          LIMIT 1
        ) ts ON TRUE
-       WHERE b.id::text = $1`,
-      [bookingId],
+       WHERE b.id::text = $1 AND cp.user_id = $2`,
+      [bookingId, userId],
     );
 
-    if (confRes.rows.length) {
-      const row = confRes.rows[0];
-      return {
-        bookingId: row.id,
-        bookingRef: row.booking_ref,
-        lrNumber: row.lr_number,
-        status: row.status,
-        subStatusLabel: row.sub_status_label,
-        targetSetpointC: row.target_setpoint_c,
-        isPrecoolingPassed: row.is_precooling_passed,
-        precoolingVerifiedTempC: row.precooling_verified_temp_c,
-        pickupWindowStart: row.pickup_window_start,
-        driver: row.driver_name
-          ? {
-            id: row.driver_id,
-            name: row.driver_name,
-            avatarUrl: row.avatar_url,
-            hygieneGrade: row.hygiene_grade,
-            averageRating: row.average_rating ? Number(row.average_rating) : 4.8,
-            tripsCompleted: row.trips_completed ? Number(row.trips_completed) : 0,
-          }
-          : null,
-        vehicle: row.registration_number
-          ? {
-            registrationNumber: row.registration_number,
-            vehicleClass: row.vehicle_class,
-          }
-          : null,
-        latestTelematics:
-          row.chamber_temp_c !== undefined
-            ? {
-              chamberTempC: row.chamber_temp_c,
-              probeTempC: row.probe_temp_c,
-              recordedAt: row.recorded_at,
-            }
-            : null,
-      };
+    if (!confRes.rows.length) {
+      throw new NotFoundException('Booking not found for this customer.');
     }
 
-    // 2. Fallback to booking_quotes table
-    const quoteRes = await this.db.query(
-      `SELECT bq.*, bq.quote_ref AS booking_ref
-       FROM booking_quotes bq
-       WHERE bq.id::text = $1 OR bq.quote_id::text = $1`,
-      [bookingId],
-    );
-
-    if (!quoteRes.rows.length) {
-      throw new NotFoundException('Booking not found');
+    const row = confRes.rows[0];
+    if (['draft', 'searching', 'escalated_to_ops'].includes(row.status) || !row.driver_name) {
+      throw new ConflictException({
+        code: 'NOT_ASSIGNED_YET',
+        message: 'A driver has not been assigned to this booking yet.',
+      });
     }
 
-    const q = quoteRes.rows[0];
     return {
-      bookingId: q.id,
-      bookingRef: q.booking_ref,
-      status: q.status,
-      driver: null,
-      vehicle: null,
-      latestTelematics: null,
+      bookingId: row.id,
+      bookingNumber: row.booking_ref,
+      lrNumber: row.lr_number,
+      status: row.status,
+      pickupEtaMinutes: null,
+      driver: {
+        name: row.driver_name,
+        photoUrl: row.avatar_url,
+        vehicleNumber: row.registration_number ?? null,
+        vehicleClass: row.vehicle_class_name ?? row.vehicle_class ?? null,
+        hygieneGrade: row.hygiene_grade ? String(row.hygiene_grade).replace('grade_', '').toUpperCase() : null,
+        rating: row.average_rating != null ? Number(row.average_rating) : 4.8,
+        completedTripsCount: row.trips_completed != null ? Number(row.trips_completed) : 0,
+      },
+      preCooling: {
+        status: row.is_precooling_passed ? 'passed' : 'in_progress',
+        currentTempC: row.chamber_temp_c != null ? Number(row.chamber_temp_c) : null,
+        targetTempC: row.target_setpoint_c != null ? Number(row.target_setpoint_c) : null,
+        etaMinutes: null,
+        chamberStatus: row.is_precooling_passed ? 'ready_for_loading' : 'loading_locked_until_target_met',
+      },
     };
   }
 
