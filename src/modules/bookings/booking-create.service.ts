@@ -307,14 +307,24 @@ export class BookingCreateService {
 
     const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
     const merchantTransactionId = `TXN_${bookingRef.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`;
-    const payment = await this.phonePe.initiatePayment({
-      merchantTransactionId,
-      merchantUserId: customerId,
-      amountMinor: total,
-      mobileNumber: p.contactPhone,
-      redirectUrl: `${base}/api/v1/bookings/payment/return/${merchantTransactionId}`,
-      callbackUrl: `${base}/api/v1/bookings/payment/callback`,
-    });
+    let payment: { merchantTransactionId: string; paymentUrl: string | null } | undefined;
+    try {
+      payment = await this.phonePe.initiatePayment({
+        merchantTransactionId,
+        merchantUserId: customerId,
+        amountMinor: total,
+        mobileNumber: p.contactPhone,
+        redirectUrl: `${base}/api/v1/bookings/payment/return/${merchantTransactionId}`,
+        callbackUrl: `${base}/api/v1/bookings/payment/callback`,
+      });
+    } catch {
+      return {
+        ...this.response({ id: bookingId, booking_ref: bookingRef, lr_number: lrNumber, status: 'draft' }),
+        payment: null,
+        nextScreen: 'payment_retry',
+        message: 'Booking saved, but payment could not be started. Please retry.',
+      };
+    }
 
     return this.response(
       { id: bookingId, booking_ref: bookingRef, lr_number: lrNumber, status: 'draft' },
