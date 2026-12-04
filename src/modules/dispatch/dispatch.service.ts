@@ -315,8 +315,9 @@ export class DispatchService {
     const res = await this.db.query(
       `SELECT b.*, d.user_id AS driver_user_id
        FROM bookings b
-       LEFT JOIN drivers d ON d.id = b.driver_id
-       WHERE b.id = $1 AND b.customer_id = $2
+       INNER JOIN customer_profiles cp ON cp.id = b.customer_id
+       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+       WHERE b.id::text = $1 AND cp.user_id::text = $2
        LIMIT 1`,
       [bookingId, userId],
     );
@@ -328,9 +329,19 @@ export class DispatchService {
     if (!booking) {
       throw new NotFoundException('Booking not found for this customer.');
     }
+    if (
+      ['draft', 'searching', 'escalated_to_ops', 'cancelled', 'failed_delivery'].includes(booking.status) ||
+      !booking.assigned_driver_id
+    ) {
+      throw new ConflictException({
+        code: 'NOT_ASSIGNED_YET',
+        message: 'A driver is not assigned to this booking yet.',
+      });
+    }
 
-    const channelName =
-      'call_trip_' + String(booking.booking_ref || bookingId).replace(/[^a-zA-Z0-9]/g, '');
+    const channelName = (
+      'call_trip_' + String(booking.booking_ref || bookingId).replace(/[^a-zA-Z0-9]/g, '')
+    ).slice(0, 64);
 
     const getAgoraUid = (id: string) => {
       const hash = crypto.createHash('sha256').update(String(id)).digest();
@@ -409,6 +420,7 @@ export class DispatchService {
     bookingId: string,
     userId: string,
     text: string,
+    clientMessageId?: string,
   ) {
     const cleanText = String(text || '').trim();
 
@@ -416,15 +428,15 @@ export class DispatchService {
       throw new BadRequestException('Message text is required.');
     }
 
-    if (cleanText.length > 5000) {
+    if (cleanText.length > 1000) {
       throw new BadRequestException(
-        'Message cannot exceed 5000 characters.',
+        'Message cannot exceed 1000 characters.',
       );
     }
 
     // Verify that this booking belongs to the logged-in customer.
     const bookingResult = await this.db.query(
-      `SELECT b.id
+      `SELECT b.id, b.status
        FROM bookings b
        INNER JOIN customer_profiles cp
          ON cp.id = b.customer_id
@@ -440,17 +452,29 @@ export class DispatchService {
       );
     }
 
-    // Save the message in the existing chat table.
+    const bookingRow = bookingResult.rows[0];
+    if (['cancelled', 'failed_delivery', 'delivered', 'completed'].includes(bookingRow.status)) {
+      throw new ConflictException({
+        code: 'CHAT_READ_ONLY',
+        message: 'Chat is read-only after delivery or cancellation.',
+      });
+    }
+
+    // Save the message in the existing chat table (idempotent when clientMessageId is provided).
     const result = await this.db.query(
       `INSERT INTO trip_chat_messages
-         (booking_id, sender_type, sender_id, message_text)
-       VALUES ($1, $2, $3, $4)
+         (booking_id, sender_type, sender_id, message_text, client_message_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (booking_id, sender_id, client_message_id)
+       WHERE client_message_id IS NOT NULL
+       DO UPDATE SET message_text = EXCLUDED.message_text
        RETURNING id, sent_at`,
       [
-        bookingResult.rows[0].id,
+        bookingRow.id,
         'customer',
         userId,
         cleanText,
+        clientMessageId || null,
       ],
     );
 
