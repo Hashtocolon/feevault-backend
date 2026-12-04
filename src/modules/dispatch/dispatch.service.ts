@@ -6,6 +6,8 @@ import {
   BadRequestException,
   ConflictException,
   ServiceUnavailableException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import { RtcTokenBuilder, RtcRole } from 'agora-token';
 import { PhonePeService } from '../bookings/phonepe.service';
@@ -482,11 +484,30 @@ export class DispatchService {
     }
 
     const bookingRow = bookingResult.rows[0];
+    if (['draft', 'searching', 'escalated_to_ops'].includes(bookingRow.status)) {
+      throw new ConflictException({
+        code: 'NOT_ASSIGNED_YET',
+        message: 'Cannot send chat messages before a driver is assigned.',
+      });
+    }
     if (['cancelled', 'failed_delivery', 'delivered', 'completed'].includes(bookingRow.status)) {
       throw new ConflictException({
         code: 'CHAT_READ_ONLY',
         message: 'Chat is read-only after delivery or cancellation.',
       });
+    }
+
+    const recentCountRes = await this.db.query(
+      `SELECT count(*)::int AS cnt
+       FROM trip_chat_messages
+       WHERE booking_id = $1 AND sender_id = $2 AND sent_at > NOW() - INTERVAL '1 minute'`,
+      [bookingRow.id, userId],
+    );
+    if (recentCountRes.rows[0].cnt >= 20) {
+      throw new HttpException(
+        { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many messages. Please wait a minute.' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     // Save the message in the existing chat table (idempotent when clientMessageId is provided).
