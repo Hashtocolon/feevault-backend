@@ -4,6 +4,7 @@ import { DatabaseModule } from '../../database/database.module';
 
 import { ComplianceController } from './compliance.controller';
 import { ComplianceService } from './compliance.service';
+import { GspProvider } from './gsp.provider';
 
 import { DriverComplianceController } from './driver-compliance.controller';
 import { DriverComplianceService } from './driver-compliance.service';
@@ -21,6 +22,7 @@ import { DriverComplianceService } from './driver-compliance.service';
   providers: [
     ComplianceService,
     DriverComplianceService,
+    GspProvider,
   ],
 
   exports: [
