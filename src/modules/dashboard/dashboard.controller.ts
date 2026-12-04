@@ -79,5 +79,16 @@ export class DashboardController {
     };
   }
 
+  @Get('shipments/export/download/:token')
+  async downloadShipmentsExport(
+    @Param('token') token: string,
+    @Res() res: Response,
+  ) {
+    const file = await this.dashboardService.getShipmentExport(token);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    return res.send(file.content);
+  }
+
 }
 
