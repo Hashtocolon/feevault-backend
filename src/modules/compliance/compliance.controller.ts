@@ -1,49 +1,33 @@
-
-import { Controller, Post, Body, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { ComplianceService } from './compliance.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import {
+  VerifyGstinDto, VerifyEwayBillDto, GenerateEwayBillDto,
+} from './dto/compliance.dto';
 
 @Controller('compliance')
+@UseGuards(JwtAuthGuard)
 export class ComplianceController {
-  constructor(
-    private readonly complianceService: ComplianceService,
-  ) { }
+  constructor(private readonly complianceService: ComplianceService) {}
 
-  // SCREEN 9 - API 1: GSTIN Verification
-  @UseGuards(JwtAuthGuard)
+  private userId(req: any): string {
+    return req.user?.id ?? req.user?.userId ?? req.user?.sub;
+  }
+
   @Post('gstin/verify')
-  async verifyConsigneeGstin(
-    @Body('gstin') gstin: string,
-    @Body('bookingId') bookingId: string,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.complianceService.verifyConsigneeGstin(
-      gstin,
-      bookingId,
-      userId,
-    );
+  @HttpCode(200)
+  verifyGstin(@Req() req: any, @Body() dto: VerifyGstinDto) {
+    return this.complianceService.verifyConsigneeGstin(dto, this.userId(req));
   }
 
-  // SCREEN 9 - API 2: E-Way Bill Verification
-  @UseGuards(JwtAuthGuard)
   @Post('ewaybill/verify')
-  async verifyExistingEwayBill(
-    @Body('ewayBillNumber') ewayBillNumber: string,
-    @Body('bookingId') bookingId: string,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.complianceService.verifyExistingEwayBill(
-      ewayBillNumber,
-      bookingId,
-      userId,
-    );
+  @HttpCode(200)
+  verifyEwayBill(@Req() req: any, @Body() dto: VerifyEwayBillDto) {
+    return this.complianceService.verifyExistingEwayBill(dto, this.userId(req));
   }
 
-  // SCREEN 9 - API 3: Generate E-Way Bill Part-A
-  @UseGuards(JwtAuthGuard)
   @Post('ewaybill/generate')
-  async generateEwayBill(@Body() body: any) {
-    return this.complianceService.generateEwayBill(body);
+  generate(@Req() req: any, @Body() dto: GenerateEwayBillDto) {
+    return this.complianceService.generateEwayBill(dto, this.userId(req));
   }
 }
