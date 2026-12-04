@@ -166,7 +166,7 @@ export class PhonePeService {
     // only the first confirmation changes the booking, so a repeated callback does nothing
     const r = await this.db.query(
       `UPDATE bookings SET payment_status = 'paid', status = 'searching', updated_at = NOW()
-       WHERE id = $1 AND payment_status <> 'paid' AND status = 'draft' RETURNING id`,
+       WHERE id = $1 AND payment_status <> 'paid' AND status IN ('draft', 'searching') RETURNING id`,
       [b.id],
     );
     if (r.rows.length) {

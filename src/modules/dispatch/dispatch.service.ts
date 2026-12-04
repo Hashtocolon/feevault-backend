@@ -41,6 +41,7 @@ export class DispatchService {
 
   // call this from the payment-confirmed code, only when draft -> searching updated a row
   async startDispatch(bookingId: string) {
+    console.log('startDispatch called for', bookingId);
     const b = (await this.db.query(
       `SELECT booking_ref, vehicle_class, sla_min_temp_c, sla_max_temp_c FROM bookings WHERE id = $1`,
       [bookingId],
@@ -59,7 +60,8 @@ export class DispatchService {
       `INSERT INTO booking_dispatch_waves
          (booking_id, booking_ref, current_wave, wave_started_at, wave_expires_at,
           wave_timeout_seconds, eligible_drivers_count, status)
-       VALUES ($1, $2, 1, NOW(), NOW() + ($3 || ' seconds')::interval, $3, $4, 'active')`,
+       SELECT $1, $2, 1, NOW(), NOW() + ($3 || ' seconds')::interval, $3, $4, 'active'
+       WHERE NOT EXISTS (SELECT 1 FROM booking_dispatch_waves WHERE booking_id = $1)`,
       [bookingId, b.booking_ref, WAVE_SECONDS, eligible],
     );
     // TODO (driver app): insert driver_dispatch_offers rows for the eligible drivers here.
