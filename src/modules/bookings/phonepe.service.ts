@@ -110,6 +110,53 @@ export class PhonePeService {
     return res.json();
   }
 
+  async initiateRefund(params: {
+    merchantTransactionId: string;
+    originalTransactionId: string;
+    merchantUserId: string;
+    amountMinor: number;
+    callbackUrl: string;
+  }) {
+    if (!this.merchantId || !this.saltKey) {
+      throw new ServiceUnavailableException({
+        code: 'PHONEPE_NOT_CONFIGURED',
+        message: 'PhonePe gateway credentials are not configured.',
+      });
+    }
+
+    const payload = {
+      merchantId: this.merchantId,
+      merchantUserId: params.merchantUserId,
+      originalTransactionId: params.originalTransactionId,
+      merchantTransactionId: params.merchantTransactionId,
+      amount: params.amountMinor,
+      callbackUrl: params.callbackUrl,
+    };
+
+    const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64');
+    const xVerify = this.sign(base64Payload, '/pg/v1/refund');
+
+    const res = await fetch(`${this.baseUrl}/pg/v1/refund`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-VERIFY': xVerify,
+      },
+      body: JSON.stringify({ request: base64Payload }),
+    });
+
+    const json: any = await res.json();
+    if (!res.ok || !json?.success) {
+      throw new ServiceUnavailableException({
+        code: 'PHONEPE_REFUND_FAILED',
+        message: json?.message || 'Failed to initiate PhonePe refund.',
+        details: json,
+      });
+    }
+
+    return json;
+  }
+
   private extractBookingRef(merchantTransactionId: string): string | null {
     // Format: TXN_CR202600001_1733300000000 -> CR-2026-00001
     const match = /^TXN_([A-Z]{2})(\d{4})(\d+)_/.exec(merchantTransactionId || '');
