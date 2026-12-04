@@ -50,7 +50,7 @@ export class BookingCreateService {
       status: b.status,
       ...(shareUrl ? { shareUrl } : {}),
       ...(payment ? { payment } : {}),
-      nextScreen: payment?.paymentUrl ? 'payment' : 'searching',
+      nextScreen: payment?.paymentUrl ? 'payment' : b.status === 'draft' ? 'payment_retry' : 'searching',
     };
   }
 
@@ -331,5 +331,38 @@ export class BookingCreateService {
       process.env.PUBLIC_BASE_URL ? `${process.env.PUBLIC_BASE_URL}/api/v1/consignee/portal?token=${shareToken}` : undefined,
       { merchantTransactionId: payment.merchantTransactionId, paymentUrl: payment.paymentUrl },
     );
+  }
+
+  async retryPayment(userId: string, bookingId: string) {
+    const b = (
+      await this.db.query(
+        `SELECT id, booking_ref, lr_number, status, payment_status, fare_total_minor, pickup_contact_phone
+         FROM bookings WHERE id = $1 AND customer_id = $2 LIMIT 1`,
+        [bookingId, userId],
+      )
+    ).rows[0];
+    if (!b) throw fail('NOT_FOUND', 'Booking not found.');
+    if (b.payment_status === 'paid') {
+      throw fail('ALREADY_PAID', 'This booking is already paid.');
+    }
+    if (b.status !== 'draft') {
+      throw fail('INVALID_STATUS', 'Only draft bookings can retry payment.');
+    }
+
+    const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
+    const merchantTransactionId = `TXN_${b.booking_ref.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`;
+    const payment = await this.phonePe.initiatePayment({
+      merchantTransactionId,
+      merchantUserId: userId,
+      amountMinor: Number(b.fare_total_minor),
+      mobileNumber: b.pickup_contact_phone || undefined,
+      redirectUrl: `${base}/api/v1/bookings/payment/return/${merchantTransactionId}`,
+      callbackUrl: `${base}/api/v1/bookings/payment/callback`,
+    });
+
+    return this.response(b, undefined, {
+      merchantTransactionId: payment.merchantTransactionId,
+      paymentUrl: payment.paymentUrl,
+    });
   }
 }

@@ -42,6 +42,16 @@ export class BookingsController {
     return this.bookingCreateService.create(userId, dto);
   }
 
+  @Post('bookings/:bookingId/payment/retry')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  retryPayment(
+    @CurrentUser('userId') userId: string,
+    @Param('bookingId') bookingId: string,
+  ) {
+    return this.bookingCreateService.retryPayment(userId, bookingId);
+  }
+
   @Post('bookings/payment/callback')
   @HttpCode(200)
   async phonePeCallback(@Body() body: { response?: string }) {
