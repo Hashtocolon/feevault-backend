@@ -1,10 +1,14 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DatabaseService } from '../../database/database.service';
+import { DispatchService } from '../dispatch/dispatch.service';
 
 @Injectable()
 export class PhonePeService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly dispatchService: DispatchService,
+  ) {}
   private get merchantId(): string {
     return process.env.PHONEPE_MERCHANT_ID || '';
   }
@@ -119,24 +123,63 @@ export class PhonePeService {
     const paymentStatus =
       code === 'PAYMENT_SUCCESS'
         ? 'paid'
-        : code === 'PAYMENT_ERROR' || code === 'PAYMENT_DECLINED' || statusResponse?.success === false
+        : code === 'PAYMENT_ERROR' || code === 'PAYMENT_DECLINED'
           ? 'failed'
           : 'pending';
 
     const bookingRef = this.extractBookingRef(merchantTransactionId);
-    if (bookingRef && paymentStatus !== 'pending') {
-      await this.db.query(
-        `UPDATE bookings SET payment_status = $1, updated_at = NOW() WHERE booking_ref = $2`,
-        [paymentStatus, bookingRef],
-      );
-    }
-
-    return {
+    const result = {
       merchantTransactionId,
       bookingRef,
       paymentStatus,
       code,
       data: statusResponse?.data || null,
     };
+    if (!bookingRef || paymentStatus === 'pending') return result;
+
+    if (paymentStatus === 'failed') {
+      await this.db.query(
+        `UPDATE bookings SET payment_status = 'failed', updated_at = NOW()
+         WHERE booking_ref = $1 AND payment_status <> 'paid'`,
+        [bookingRef],
+      );
+      return result;
+    }
+
+    // paid: check the booking and the amount
+    const b = (
+      await this.db.query(
+        `SELECT id, status, fare_total_minor FROM bookings WHERE booking_ref = $1`,
+        [bookingRef],
+      )
+    ).rows[0];
+    if (!b) return result;
+
+    if (Number(statusResponse?.data?.amount) !== Number(b.fare_total_minor)) {
+      await this.db.query(
+        `UPDATE bookings SET payment_status = 'amount_mismatch', updated_at = NOW() WHERE id = $1 AND payment_status <> 'paid'`,
+        [b.id],
+      );
+      return { ...result, paymentStatus: 'amount_mismatch' };
+    }
+
+    // only the first confirmation changes the booking, so a repeated callback does nothing
+    const r = await this.db.query(
+      `UPDATE bookings SET payment_status = 'paid', status = 'searching', updated_at = NOW()
+       WHERE id = $1 AND payment_status <> 'paid' AND status = 'draft' RETURNING id`,
+      [b.id],
+    );
+    if (r.rows.length) {
+      await this.dispatchService.startDispatch(b.id);
+    } else if (b.status === 'cancelled') {
+      // customer cancelled while paying: the money came in, so it must be refunded
+      await this.db.query(
+        `UPDATE bookings SET payment_status = 'paid', refund_status = 'refund_required',
+                refund_amount_minor = fare_total_minor, updated_at = NOW()
+         WHERE id = $1 AND payment_status <> 'paid'`,
+        [b.id],
+      );
+    }
+    return result;
   }
 }

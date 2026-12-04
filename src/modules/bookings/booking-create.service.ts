@@ -48,7 +48,6 @@ export class BookingCreateService {
       bookingNumber: b.booking_ref,
       lrNumber: b.lr_number,
       status: b.status,
-      dispatchWave: { waveNumber: 1, timerSeconds: 90, eligibleDriversCount: null }, // matching engine not written yet
       ...(shareUrl ? { shareUrl } : {}),
       ...(payment ? { payment } : {}),
       nextScreen: payment?.paymentUrl ? 'payment' : 'searching',
@@ -253,7 +252,7 @@ export class BookingCreateService {
         ];
         await c.query(
           `INSERT INTO bookings (${row.map((r) => r[0]).join(', ')}, status)
-           VALUES (${row.map((r, i) => `$${i + 1}${r[2] ? '::' + r[2] : ''}`).join(', ')}, 'searching')`,
+           VALUES (${row.map((r, i) => `$${i + 1}${r[2] ? '::' + r[2] : ''}`).join(', ')}, 'draft')`,
           row.map((r) => r[1]),
         );
 
@@ -318,7 +317,7 @@ export class BookingCreateService {
     });
 
     return this.response(
-      { id: bookingId, booking_ref: bookingRef, lr_number: lrNumber, status: 'searching' },
+      { id: bookingId, booking_ref: bookingRef, lr_number: lrNumber, status: 'draft' },
       process.env.PUBLIC_BASE_URL ? `${process.env.PUBLIC_BASE_URL}/api/v1/consignee/portal?token=${shareToken}` : undefined,
       { merchantTransactionId: payment.merchantTransactionId, paymentUrl: payment.paymentUrl },
     );
