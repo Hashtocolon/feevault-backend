@@ -421,10 +421,9 @@ export class DashboardService {
          COALESCE(
            q.cargo_description,
            (
-             SELECT bcl.description
-             FROM booking_cargo_lines bcl
-             WHERE bcl.booking_id = f.id
-             ORDER BY bcl.line_number ASC
+             SELECT cl.description
+             FROM cargo_lines cl
+             WHERE cl.booking_id = f.id
              LIMIT 1
            )
          ) AS cargo_description,
