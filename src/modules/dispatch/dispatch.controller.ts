@@ -36,7 +36,7 @@ export class DispatchController {
     @Body() dto: EscalateOpsDto,
     @CurrentUser('id') userId: string,
   ) {
-    return this.dispatchService.escalate(bookingId, userId, dto.notes);
+    return this.dispatchService.escalate(bookingId, userId, dto.note);
   }
 
 
