@@ -1,4 +1,4 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Inject, forwardRef, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import { DispatchService } from '../dispatch/dispatch.service';
@@ -7,6 +7,7 @@ import { DispatchService } from '../dispatch/dispatch.service';
 export class PhonePeService {
   constructor(
     private readonly db: DatabaseService,
+    @Inject(forwardRef(() => DispatchService))
     private readonly dispatchService: DispatchService,
   ) {}
   private get merchantId(): string {

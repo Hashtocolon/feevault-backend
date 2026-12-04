@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { DatabaseModule } from '../../database/database.module';
 import { MasterModule } from '../master/master.module';
 import { CargoModule } from '../cargo/cargo.module';
@@ -11,7 +11,7 @@ import { BookingCreateService } from './booking-create.service';
 import { PhonePeService } from './phonepe.service';
 
 @Module({
-  imports: [DatabaseModule, MasterModule, CargoModule, ComplianceModule, DispatchModule],
+  imports: [DatabaseModule, MasterModule, CargoModule, ComplianceModule, forwardRef(() => DispatchModule)],
   controllers: [BookingsController],
   providers: [BookingsService, QuotesService, BookingCreateService, PhonePeService],
   exports: [BookingsService, QuotesService, BookingCreateService, PhonePeService],
