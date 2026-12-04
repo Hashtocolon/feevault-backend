@@ -418,7 +418,16 @@ export class DashboardService {
          f.sla_max_temp_c,
          f.target_setpoint_c,
 
-         q.cargo_description,
+         COALESCE(
+           q.cargo_description,
+           (
+             SELECT bcl.description
+             FROM booking_cargo_lines bcl
+             WHERE bcl.booking_id = f.id
+             ORDER BY bcl.line_number ASC
+             LIMIT 1
+           )
+         ) AS cargo_description,
          COALESCE(
            t.precooling_status,
            ''
