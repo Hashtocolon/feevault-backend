@@ -1,8 +1,10 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'crypto';
+import { DatabaseService } from '../../database/database.service';
 
 @Injectable()
 export class PhonePeService {
+  constructor(private readonly db: DatabaseService) {}
   private get merchantId(): string {
     return process.env.PHONEPE_MERCHANT_ID || '';
   }
@@ -102,5 +104,39 @@ export class PhonePeService {
     });
 
     return res.json();
+  }
+
+  private extractBookingRef(merchantTransactionId: string): string | null {
+    // Format: TXN_CR202600001_1733300000000 -> CR-2026-00001
+    const match = /^TXN_([A-Z]{2})(\d{4})(\d+)_/.exec(merchantTransactionId || '');
+    if (!match) return null;
+    return `${match[1]}-${match[2]}-${match[3]}`;
+  }
+
+  async syncPaymentStatus(merchantTransactionId: string) {
+    const statusResponse: any = await this.checkStatus(merchantTransactionId);
+    const code = statusResponse?.code;
+    const paymentStatus =
+      code === 'PAYMENT_SUCCESS'
+        ? 'paid'
+        : code === 'PAYMENT_ERROR' || code === 'PAYMENT_DECLINED' || statusResponse?.success === false
+          ? 'failed'
+          : 'pending';
+
+    const bookingRef = this.extractBookingRef(merchantTransactionId);
+    if (bookingRef && paymentStatus !== 'pending') {
+      await this.db.query(
+        `UPDATE bookings SET payment_status = $1, updated_at = NOW() WHERE booking_ref = $2`,
+        [paymentStatus, bookingRef],
+      );
+    }
+
+    return {
+      merchantTransactionId,
+      bookingRef,
+      paymentStatus,
+      code,
+      data: statusResponse?.data || null,
+    };
   }
 }

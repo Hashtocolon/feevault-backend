@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Body,
+  Param,
   Query,
   UseGuards,
   HttpCode,
@@ -11,6 +12,7 @@ import {
 import { BookingsService } from './bookings.service';
 import { QuotesService } from './quotes.service';
 import { BookingCreateService } from './booking-create.service';
+import { PhonePeService } from './phonepe.service';
 import { GenerateQuoteDto } from './dto/quote.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -22,6 +24,7 @@ export class BookingsController {
     private readonly bookingsService: BookingsService,
     private readonly quotesService: QuotesService,
     private readonly bookingCreateService: BookingCreateService,
+    private readonly phonePeService: PhonePeService,
   ) {}
 
   @Post('quotes/generate')
@@ -36,6 +39,31 @@ export class BookingsController {
   @HttpCode(201)
   createBooking(@CurrentUser('userId') userId: string, @Body() dto: CreateBookingDto) {
     return this.bookingCreateService.create(userId, dto);
+  }
+
+  @Post('bookings/payment/callback')
+  @HttpCode(200)
+  async phonePeCallback(@Body() body: { response?: string }) {
+    let merchantTransactionId = '';
+    if (body?.response) {
+      try {
+        const decoded = JSON.parse(Buffer.from(body.response, 'base64').toString('utf8'));
+        merchantTransactionId = decoded?.data?.merchantTransactionId || '';
+      } catch {
+        // ignore malformed base64
+      }
+    }
+    if (!merchantTransactionId) {
+      return { success: false, message: 'Missing merchantTransactionId' };
+    }
+    const result = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
+    return { success: true, ...result };
+  }
+
+  @Get('bookings/payment/status/:merchantTransactionId')
+  async getPhonePePaymentStatus(@Param('merchantTransactionId') merchantTransactionId: string) {
+    const result = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
+    return { success: true, ...result };
   }
 
   @Get('bookings/active')
