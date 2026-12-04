@@ -165,6 +165,7 @@ export class DispatchService {
 
     const paid = u.rows[0].payment_status === 'paid';
     const refundMinor = paid ? Number(u.rows[0].fare_total_minor) : 0;
+    let refundStatus = paid ? 'refund_initiated' : 'not_applicable';
     if (paid) {
       await this.db.query(
         `UPDATE bookings SET refund_status = 'refund_initiated', refund_amount_minor = $2 WHERE id = $1`,
@@ -173,15 +174,20 @@ export class DispatchService {
       if (b.merchant_transaction_id) {
         const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
         try {
-          await this.phonePeService.initiateRefund({
+          const refundRes = await this.phonePeService.initiateRefund({
             merchantTransactionId: `RFD_${b.booking_ref.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`,
             originalTransactionId: b.merchant_transaction_id,
             merchantUserId: userId,
             amountMinor: refundMinor,
             callbackUrl: `${base}/api/v1/bookings/payment/callback`,
           });
+          console.log('PhonePe refund response:', JSON.stringify(refundRes));
+          refundStatus = 'refunded';
+          await this.db.query(`UPDATE bookings SET refund_status = 'refunded' WHERE id = $1`, [bookingId]);
         } catch (err) {
           console.error('PhonePe refund failed:', err);
+          refundStatus = 'refund_failed';
+          await this.db.query(`UPDATE bookings SET refund_status = 'refund_failed' WHERE id = $1`, [bookingId]);
         }
       }
     }
@@ -192,7 +198,7 @@ export class DispatchService {
       cancellationFeeMinor: 0,
       refundAmountMinor: refundMinor,
       refundAmountFormatted: formatInr(refundMinor),
-      refundStatus: paid ? 'refund_initiated' : 'not_applicable',
+      refundStatus,
       message: paid
         ? 'Booking cancelled with zero fee. Your refund has been started and reaches your account in a few working days.'
         : 'Booking cancelled. No payment was taken.',

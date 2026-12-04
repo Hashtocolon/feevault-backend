@@ -307,6 +307,10 @@ export class BookingCreateService {
 
     const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
     const merchantTransactionId = `TXN_${bookingRef.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`;
+    await this.db.query(`UPDATE bookings SET merchant_transaction_id = $1 WHERE id = $2`, [
+      merchantTransactionId,
+      bookingId,
+    ]);
     let payment: { merchantTransactionId: string; paymentUrl: string | null } | undefined;
     try {
       payment = await this.phonePe.initiatePayment({
@@ -354,6 +358,10 @@ export class BookingCreateService {
 
     const base = process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
     const merchantTransactionId = `TXN_${b.booking_ref.replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`;
+    await this.db.query(`UPDATE bookings SET merchant_transaction_id = $1 WHERE id = $2`, [
+      merchantTransactionId,
+      b.id,
+    ]);
     const payment = await this.phonePe.initiatePayment({
       merchantTransactionId,
       merchantUserId: userId,
