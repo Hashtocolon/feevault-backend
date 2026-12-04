@@ -1,51 +1,44 @@
-
 import {
-  Controller,
-  Get,
-  Post,
-  Param,
-  Body,
-  UseGuards,
-  Query,
+  Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards,
 } from '@nestjs/common';
-
 import { DispatchService } from './dispatch.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CancelBookingDto, EscalateOpsDto } from './dto/dispatch.dto';
 
-@Controller('dispatch')
+@Controller('bookings')
+@UseGuards(JwtAuthGuard)
 export class DispatchController {
-  constructor(private readonly dispatchService: DispatchService) { }
+  constructor(private readonly dispatchService: DispatchService) {}
 
-  @UseGuards(JwtAuthGuard)
   @Get(':bookingId/dispatch-status')
-  async getDispatchStatus(
-    @Param('bookingId') bookingId: string,
+  getDispatchStatus(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @CurrentUser('id') userId: string,
   ) {
-    return this.dispatchService.getDispatchStatus(bookingId, userId);
+    return this.dispatchService.status(bookingId, userId);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post(':bookingId/cancel')
-  async cancelBooking(
-    @Param('bookingId') bookingId: string,
-    @Body('reason') reason: string,
+  @HttpCode(200)
+  cancelBooking(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: CancelBookingDto,
     @CurrentUser('id') userId: string,
   ) {
-    return this.dispatchService.cancelBooking(bookingId, reason, userId);
+    return this.dispatchService.cancel(bookingId, userId, dto.reason);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post(':bookingId/escalate-ops')
-  async escalateOps(
-    @Param('bookingId') bookingId: string,
-    @Body('reason') reason: string,
-    @Body('note') note: string,
+  @HttpCode(200)
+  escalateOps(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: EscalateOpsDto,
     @CurrentUser('id') userId: string,
   ) {
-    return this.dispatchService.escalateOps(bookingId, reason, note, userId);
+    return this.dispatchService.escalate(bookingId, userId, dto.notes);
   }
+
 
   @UseGuards(JwtAuthGuard)
   @Get(':bookingId/confirmation')

@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import {
   interval,
@@ -13,162 +14,190 @@ import {
 import { DatabaseService } from '../../database/database.service';
 import * as crypto from 'crypto';
 
+const WAVE_SECONDS = 90;
+const OPS_PHONE = '+91 1800 266 3768';
+
+const maskPhone = (p?: string | null) =>
+  p && p.length >= 10 ? `${p.slice(0, 3)} ${p.slice(3, 5)}XXX XX${p.slice(-3)}` : null;
+
+const formatInr = (minor: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(minor / 100);
+
 @Injectable()
 export class DispatchService {
-  constructor(private readonly db: DatabaseService) { }
+  constructor(private readonly db: DatabaseService) {}
 
-  private async resolveBooking(bookingId: string, userId?: string) {
-    if (!bookingId) return null;
-
-    // 1. Try finding in bookings by id
-    const byId = await this.db.query(
-      `SELECT b.*, d.user_id AS driver_user_id
-       FROM bookings b
-       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
-       WHERE b.id::text = $1
-       LIMIT 1`,
-      [bookingId],
+  // only the owner of the booking can read or change it
+  private async own(bookingId: string, userId: string) {
+    const r = await this.db.query(
+      `SELECT b.* FROM bookings b
+       JOIN customer_profiles c ON c.id = b.customer_id
+       WHERE b.id = $1 AND c.user_id = $2`,
+      [bookingId, userId],
     );
-    if (byId.rows.length) return byId.rows[0];
-
-    // 2. Try finding in booking_quotes by id or quote_id
-    const byQuote = await this.db.query(
-      `SELECT bq.*, bq.quote_ref AS booking_ref
-       FROM booking_quotes bq
-       WHERE bq.id::text = $1 OR bq.quote_id::text = $1
-       LIMIT 1`,
-      [bookingId],
-    );
-    if (byQuote.rows.length) return byQuote.rows[0];
-
-    return null;
+    if (!r.rows.length) throw new NotFoundException('Booking not found');
+    return r.rows[0];
   }
 
-  async getDispatchStatus(bookingId: string, userId: string) {
-    const booking = await this.resolveBooking(bookingId, userId);
-    if (!booking) {
-      throw new NotFoundException('Booking was not found.');
-    }
+  // call this from the payment-confirmed code, only when draft -> searching updated a row
+  async startDispatch(bookingId: string) {
+    const b = (await this.db.query(
+      `SELECT booking_ref, vehicle_class, sla_min_temp_c, sla_max_temp_c FROM bookings WHERE id = $1`,
+      [bookingId],
+    )).rows[0];
 
-    const details = await this.db.query(
-      `SELECT
-         b.id,
-         b.booking_ref,
-         b.status::text AS booking_status,
-         b.created_at,
-         b.assigned_driver_id,
-         b.assigned_vehicle_id,
-         b.target_setpoint_c,
-         b.is_precooling_passed,
-         d.id AS driver_id,
-         d.full_name AS driver_name,
-         d.mobile_number AS driver_phone,
-         d.avatar_url AS driver_photo,
-         d.hygiene_grade::text AS hygiene_grade,
-         d.average_rating,
-         d.trips_completed,
-         v.registration_number,
-         v.vehicle_class::text AS vehicle_class,
-         ts.chamber_temp_c
-       FROM bookings b
-       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
-       LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
-       LEFT JOIN LATERAL (
-         SELECT chamber_temp_c
-         FROM telematics_snapshots
-         WHERE booking_id = b.id
-         ORDER BY recorded_at DESC
-         LIMIT 1
-       ) ts ON TRUE
-       WHERE b.id::text = $1
-       LIMIT 1`,
-      [booking.id],
+    const eligible = (await this.db.query(
+      `SELECT count(*)::int AS n
+       FROM drivers d JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.is_active AND d.duty_status = 'online'
+         AND v.is_active AND v.vehicle_class = $1
+         AND v.min_temp_c <= $2 AND v.max_temp_c >= $3`,
+      [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c],
+    )).rows[0].n;
+
+    await this.db.query(
+      `INSERT INTO booking_dispatch_waves
+         (booking_id, booking_ref, current_wave, wave_started_at, wave_expires_at,
+          wave_timeout_seconds, eligible_drivers_count, status)
+       VALUES ($1, $2, 1, NOW(), NOW() + ($3 || ' seconds')::interval, $3, $4, 'active')`,
+      [bookingId, b.booking_ref, WAVE_SECONDS, eligible],
     );
+    // TODO (driver app): insert driver_dispatch_offers rows for the eligible drivers here.
+  }
 
-    const b = details.rows[0] || booking;
-    let status = b.booking_status || b.status;
-    if (status === 'searching') status = 'searching_driver';
-    if (status === 'assigned') status = 'driver_assigned';
+  async status(bookingId: string, userId: string) {
+    const b = await this.own(bookingId, userId);
 
-    let timeRemainingSeconds = 0;
-    if (b.booking_status === 'searching' && b.created_at) {
-      const elapsed = Math.floor((Date.now() - new Date(b.created_at).getTime()) / 1000);
-      timeRemainingSeconds = Math.max(0, 90 - elapsed);
-    }
-
-    let assignedDriver: any = null;
-    if (b.assigned_driver_id && b.driver_name) {
-      assignedDriver = {
-        id: b.driver_id || b.assigned_driver_id,
-        name: b.driver_name,
-        phone: b.driver_phone,
-        photoUrl: b.driver_photo,
-        hygieneGrade: b.hygiene_grade,
-        rating: b.average_rating ? Number(b.average_rating) : 4.8,
-        tripsCompleted: b.trips_completed ? Number(b.trips_completed) : 0,
-        vehicle: {
-          registrationNumber: b.registration_number,
-          vehicleClass: b.vehicle_class,
-        },
+    if (['draft', 'searching', 'escalated_to_ops'].includes(b.status)) {
+      const w = (await this.db.query(
+        `SELECT current_wave, eligible_drivers_count,
+                GREATEST(0, CEIL(EXTRACT(EPOCH FROM (wave_expires_at - NOW()))))::int AS remaining
+         FROM booking_dispatch_waves WHERE booking_id = $1
+         ORDER BY created_at DESC LIMIT 1`,
+        [bookingId],
+      )).rows[0];
+      const remaining = w?.remaining ?? 0;
+      return {
+        bookingId,
+        status: b.status,
+        paymentStatus: b.payment_status,
+        currentWave: w?.current_wave ?? null,
+        timeRemainingSeconds: remaining,
+        eligibleDriversCount: w?.eligible_drivers_count ?? 0,
+        assignedDriver: null,
+        canCancel: true,
+        canEscalate: b.status === 'searching' && remaining === 0,
       };
     }
 
+    if (b.status === 'cancelled' || b.status === 'failed_delivery') {
+      return { bookingId, status: b.status, assignedDriver: null };
+    }
+
+    const d = (await this.db.query(
+      `SELECT d.full_name, d.mobile_number, d.avatar_url, d.hygiene_grade::text AS hygiene,
+              d.average_rating, d.trips_completed, v.registration_number, v.vehicle_class
+       FROM drivers d, vehicles v
+       WHERE d.id = $1 AND v.id = $2`,
+      [b.assigned_driver_id, b.assigned_vehicle_id],
+    )).rows[0];
+    const t = (await this.db.query(
+      `SELECT chamber_temp_c FROM telematics_snapshots
+       WHERE booking_id = $1 ORDER BY recorded_at DESC LIMIT 1`,
+      [bookingId],
+    )).rows[0];
+
     return {
-      status,
-      bookingRef: b.booking_ref,
-      timeRemainingSeconds,
-      eligibleDriversCount: assignedDriver ? 1 : 0,
-      assignedDriver,
-      chamberTempC: b.chamber_temp_c !== undefined ? b.chamber_temp_c : null,
-      targetSetpointC: b.target_setpoint_c,
-      isPrecoolingPassed: b.is_precooling_passed,
+      bookingId,
+      status: b.status,
+      assignedDriver: d && {
+        name: d.full_name,
+        phoneMasked: maskPhone(d.mobile_number),
+        photoUrl: d.avatar_url,
+        vehicleNumber: d.registration_number,
+        vehicleClass: d.vehicle_class,
+        hygieneGrade: d.hygiene?.replace('grade_', '').toUpperCase(),
+        rating: d.average_rating == null ? null : Number(d.average_rating),
+        tripsCompleted: d.trips_completed,
+      },
+      preCooling: {
+        status: b.is_precooling_passed ? 'completed' : 'in_progress',
+        currentTempC: t ? Number(t.chamber_temp_c) : null,
+        targetTempC: Number(b.target_setpoint_c),
+        etaMinutes: null,
+      },
+      nextScreen: 'confirmation',
     };
   }
 
-  async cancelBooking(bookingId: string, reason: string, userId: string) {
-    const booking = await this.resolveBooking(bookingId, userId);
-    if (!booking) {
-      throw new NotFoundException('Booking not found.');
-    }
+  async cancel(bookingId: string, userId: string, reason?: string) {
+    const b = await this.own(bookingId, userId);
 
-    await this.db.query(
+    // one atomic update, allowed only before a driver is assigned
+    const u = await this.db.query(
       `UPDATE bookings
-       SET status = 'cancelled', cancellation_reason = $1, cancelled_at = NOW(), updated_at = NOW()
-       WHERE id::text = $2`,
-      [reason || 'Cancelled by customer', booking.id],
+       SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = $2,
+           cancellation_fee_minor = 0, updated_at = NOW()
+       WHERE id = $1 AND status IN ('draft', 'searching', 'escalated_to_ops')
+       RETURNING fare_total_minor, payment_status`,
+      [bookingId, reason ?? 'customer_cancelled'],
     );
+    if (!u.rows.length) {
+      throw new ConflictException({
+        code: 'CANCEL_NOT_ALLOWED',
+        message: b.status === 'cancelled'
+          ? 'This booking is already cancelled.'
+          : 'A driver is already assigned. Please contact support to cancel.',
+      });
+    }
+
+    await this.db.query(`UPDATE booking_dispatch_waves SET status = 'expired' WHERE booking_id = $1 AND status = 'active'`, [bookingId]);
+    await this.db.query(`UPDATE driver_dispatch_offers SET status = 'cancelled' WHERE booking_id = $1 AND status = 'pending'`, [bookingId]);
+
+    const paid = u.rows[0].payment_status === 'paid';
+    const refundMinor = paid ? Number(u.rows[0].fare_total_minor) : 0;
+    if (paid) {
+      await this.db.query(
+        `UPDATE bookings SET refund_status = 'refund_initiated', refund_amount_minor = $2 WHERE id = $1`,
+        [bookingId, refundMinor],
+      );
+      // TODO: call the PhonePe refund API here.
+    }
 
     return {
-      success: true,
-      bookingId: booking.id,
-      bookingRef: booking.booking_ref,
+      bookingId,
       status: 'cancelled',
-      message: 'Booking cancelled successfully.',
+      cancellationFeeMinor: 0,
+      refundAmountMinor: refundMinor,
+      refundAmountFormatted: formatInr(refundMinor),
+      refundStatus: paid ? 'refund_initiated' : 'not_applicable',
+      message: paid
+        ? 'Booking cancelled with zero fee. Your refund has been started and reaches your account in a few working days.'
+        : 'Booking cancelled. No payment was taken.',
     };
   }
 
-  async escalateOps(bookingId: string, reason: string, note: string, userId: string) {
-    const booking = await this.resolveBooking(bookingId, userId);
-    if (!booking) {
-      throw new NotFoundException('Booking not found.');
+  async escalate(bookingId: string, userId: string, notes?: string) {
+    await this.own(bookingId, userId);
+    const u = await this.db.query(
+      `UPDATE bookings
+       SET status = 'escalated_to_ops', escalated_at = NOW(), escalation_notes = $2, updated_at = NOW()
+       WHERE id = $1 AND status = 'searching' AND payment_status = 'paid'
+       RETURNING id`,
+      [bookingId, notes ?? null],
+    );
+    if (!u.rows.length) {
+      throw new ConflictException({
+        code: 'ESCALATE_NOT_ALLOWED',
+        message: 'Only a paid booking that is still searching can go to the Ops Desk.',
+      });
     }
-
-    try {
-      await this.db.query(
-        `INSERT INTO ops_escalations (booking_id, raised_by, reason, note, created_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT DO NOTHING`,
-        [booking.id, userId, reason || 'Escalation raised', note || null],
-      );
-    } catch (e: any) {
-      console.warn('ops_escalations insert notice:', e.message);
-    }
-
     return {
-      success: true,
-      bookingId: booking.id,
-      bookingRef: booking.booking_ref,
-      message: 'Escalation raised with ColdRoute operations desk.',
+      bookingId,
+      status: 'escalated_to_ops',
+      queuePriority: 'high',
+      opsDeskContact: OPS_PHONE,
+      message: 'Booking forwarded to the 24/7 Ops Desk. A fleet coordinator will assign a reefer within 15 minutes.',
     };
   }
 
@@ -274,6 +303,18 @@ export class DispatchService {
       vehicle: null,
       latestTelematics: null,
     };
+  }
+
+  private async resolveBooking(bookingId: string, userId: string) {
+    const res = await this.db.query(
+      `SELECT b.*, d.user_id AS driver_user_id
+       FROM bookings b
+       LEFT JOIN drivers d ON d.id = b.driver_id
+       WHERE b.id = $1 AND b.customer_id = $2
+       LIMIT 1`,
+      [bookingId, userId],
+    );
+    return res.rows[0] || null;
   }
 
   async generateAgoraToken(bookingId: string, userId: string) {
