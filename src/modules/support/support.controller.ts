@@ -116,4 +116,13 @@ export class SupportController {
       text,
     );
   }
+
+  @Post('tickets/:ticketId/resolve')
+  resolveTicket(
+    @Req() req: any,
+    @Param('ticketId') ticketId: string,
+  ) {
+    const userId = req.user?.userId || req.user?.id;
+    return this.supportService.resolveTicket(userId, ticketId);
+  }
 }

@@ -361,4 +361,25 @@ export class SupportService {
       sentAt: msgRes.rows[0].sent_at,
     };
   }
+
+  async resolveTicket(userId: string, ticketId: string) {
+    const customer = await this.getCustomer(userId);
+    const res = await this.db.query(
+      `UPDATE support_tickets
+       SET status = 'resolved', updated_at = NOW()
+       WHERE (id::text = $1 OR ticket_code = $1) AND customer_id = $2
+       RETURNING id, ticket_code, status, updated_at`,
+      [ticketId, customer.id],
+    );
+    if (!res.rows.length) {
+      throw new NotFoundException('Support ticket not found.');
+    }
+    return {
+      success: true,
+      ticketId: res.rows[0].id,
+      ticketCode: `#${res.rows[0].ticket_code}`,
+      status: res.rows[0].status,
+      updatedAt: res.rows[0].updated_at,
+    };
+  }
 }
