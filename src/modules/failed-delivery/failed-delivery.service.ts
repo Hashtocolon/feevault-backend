@@ -16,18 +16,15 @@ export class FailedDeliveryService {
       throw new BadRequestException('Booking ID is required');
     }
 
-    // Check bookings or booking_quotes table
-    let bookingResult = await this.db.query(
-      `SELECT id, booking_ref, status FROM bookings WHERE id::text = $1 LIMIT 1`,
-      [bookingId],
+    // Check bookings table with owner verification
+    const bookingResult = await this.db.query(
+      `SELECT b.id, b.booking_ref, b.status
+       FROM bookings b
+       INNER JOIN customer_profiles cp ON cp.id = b.customer_id
+       WHERE b.id::text = $1 AND cp.user_id::text = $2
+       LIMIT 1`,
+      [bookingId, userId],
     );
-
-    if (bookingResult.rows.length === 0) {
-      bookingResult = await this.db.query(
-        `SELECT id, quote_ref AS booking_ref, status FROM booking_quotes WHERE id::text = $1 OR quote_id::text = $1 LIMIT 1`,
-        [bookingId],
-      );
-    }
 
     if (bookingResult.rows.length === 0) {
       throw new NotFoundException(`Booking with ID ${bookingId} not found`);
