@@ -54,7 +54,7 @@ export class DocumentsService {
     'change-this-secret-before-production';
 
   private readonly apiBaseUrl = (
-    process.env.API_BASE_URL || 'http://localhost:5000'
+    process.env.API_BASE_URL || 'https://zoopp-backend.onrender.com'
   ).replace(/\/$/, '');
 
   constructor(private readonly db: DatabaseService) {
