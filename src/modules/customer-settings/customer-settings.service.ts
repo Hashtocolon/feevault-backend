@@ -133,14 +133,17 @@ export class CustomerSettingsService {
             : 'VERIFICATION PENDING',
       },
 
-      credit: {
-        status: credit?.status ?? 'pending',
-        creditLimitMinor: creditLimit,
-        creditLimitFormatted: this.formatRupees(creditLimit),
-        paymentTerms: credit?.payment_terms ?? null,
-        creditAvailableMinor: availableCredit,
-        creditAvailableFormatted: this.formatRupees(availableCredit),
-      },
+      credit:
+        credit && credit.status === 'approved'
+          ? {
+              status: credit.status,
+              creditLimitMinor: creditLimit,
+              creditLimitFormatted: this.formatRupees(creditLimit),
+              paymentTerms: credit.payment_terms ?? null,
+              creditAvailableMinor: availableCredit,
+              creditAvailableFormatted: this.formatRupees(availableCredit),
+            }
+          : null,
 
       notifications: {
         whatsappEnabled: preferences?.whatsapp_enabled ?? true,
@@ -161,7 +164,7 @@ export class CustomerSettingsService {
 
       appMeta: {
         currentVersion: 'v1.0.4',
-        supportPhone: '+911800266300',
+        supportPhone: process.env.SUPPORT_PHONE || '+91 1800 266 3768',
         supportEmail: 'noc@coldroute.in',
         termsUrl: 'https://coldroute.in/terms',
         privacyPolicyUrl: 'https://coldroute.in/privacy',
