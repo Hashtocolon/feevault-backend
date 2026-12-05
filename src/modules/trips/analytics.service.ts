@@ -323,7 +323,7 @@ export class AnalyticsService {
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
 
-      doc.fontSize(20).text('ColdRoute Temperature Certificate');
+      doc.fontSize(20).text('Zoop Temperature Certificate');
       doc.moveDown();
 
       doc.fontSize(11).text(`Booking: ${booking.booking_ref}`);
@@ -371,7 +371,7 @@ export class AnalyticsService {
 
       doc.moveDown();
       doc.fontSize(11).text(
-        'ColdRoute Temperature Report - Generated from recorded IoT telemetry.',
+        'Zoop Temperature Report - Generated from recorded IoT telemetry.',
       );
 
       doc.end();
