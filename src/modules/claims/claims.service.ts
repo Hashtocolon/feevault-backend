@@ -1,6 +1,7 @@
 
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -598,11 +599,20 @@ export class ClaimsService {
     if (!remark?.trim()) {
       throw new BadRequestException('Remark is required');
     }
+    if (remark.trim().length > 2000) {
+      throw new BadRequestException('Remark must not exceed 2000 characters');
+    }
 
     const pool = this.db.getPool();
     const customerId = await this.getCustomerId(userId);
 
     const claim = await this.getClaim(customerId, claimId);
+    if (['approved', 'settled'].includes(String(claim.status || '').toLowerCase())) {
+      throw new ConflictException({
+        code: 'CLAIM_CLOSED',
+        message: 'Cannot add remarks to an approved or settled claim.',
+      });
+    }
 
     if (files?.length) {
       this.validateFiles(files);
