@@ -461,7 +461,7 @@ export class ClaimsService {
           ? 'on_time'
           : 'late_submission',
         evidencePackUrl:
-          `${process.env.API_BASE_URL || 'http://localhost:5000'}` +
+          `${process.env.API_BASE_URL || 'https://zoopp-backend.onrender.com'}` +
           `/api/v1/claims/${claim.claim_code}/evidence`,
         message: isWithin24HrWindow
           ? 'Claim submitted. Our disputes team will review within 2 business days.'
