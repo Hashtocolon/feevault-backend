@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 
+import * as fs from 'fs';
 import { DatabaseService } from '../../database/database.service';
 
 import * as fs from 'fs';
@@ -485,7 +486,10 @@ export class DocumentsService {
       throw new BadRequestException('File size must not exceed 10 MB.');
     }
 
-    const buf = file.buffer;
+    let buf = file.buffer;
+    if (!buf && file.path) {
+      buf = fs.readFileSync(file.path).subarray(0, 4);
+    }
     const isPdf = buf?.length >= 4 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46;
     const isJpg = buf?.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
     const isPng = buf?.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
