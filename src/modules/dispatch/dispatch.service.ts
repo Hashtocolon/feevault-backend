@@ -660,10 +660,15 @@ export class DispatchService {
       lastUpdatedSecondsAgo !== null &&
       lastUpdatedSecondsAgo <= 60;
 
-    let complianceStatus = 'unknown';
-    let complianceLabel = 'Temperature data unavailable';
+    const isStale =
+      lastUpdatedSecondsAgo !== null &&
+      lastUpdatedSecondsAgo > 300;
+
+    let complianceStatus = isStale ? 'no_signal' : 'unknown';
+    let complianceLabel = isStale ? 'Signal lost (>5 min old)' : 'Temperature data unavailable';
 
     if (
+      !isStale &&
       currentTemp !== null &&
       minTemp !== null &&
       maxTemp !== null
