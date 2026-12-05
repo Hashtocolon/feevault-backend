@@ -1606,9 +1606,31 @@ export class DispatchService {
       style: 'solid_green',
     });
 
+    const dataCoveragePercent =
+      rawReadings.length > 0
+        ? Math.min(
+            100,
+            Number(
+              (
+                (rawReadings.length /
+                  Math.max(
+                    1,
+                    Math.ceil(
+                      (new Date(rawReadings[rawReadings.length - 1].timestamp).getTime() -
+                        new Date(rawReadings[0].timestamp).getTime()) /
+                        (5 * 60 * 1000),
+                    ) + 1,
+                  )) *
+                100
+              ).toFixed(2),
+            ),
+          )
+        : 0;
+
     return {
       bookingRef: booking.booking_ref,
       compliancePercent,
+      dataCoveragePercent,
       breachCount,
       totalExcursionMinutes,
       sla: {
