@@ -1030,18 +1030,19 @@ export class DispatchService {
           'Intermediate stop',
       }));
 
-    const waypoints = [
-      ...(origin.lat !== null && origin.lng !== null
-        ? [origin]
-        : []),
+    const waypoints = intermediateWaypoints;
 
-      ...intermediateWaypoints,
-
-      ...(destination.lat !== null &&
-        destination.lng !== null
-        ? [destination]
-        : []),
-    ];
+    const estimatedDurationMinutes =
+      booking.pickup_window_start && booking.scheduled_delivery_eta
+        ? Math.max(
+            0,
+            Math.round(
+              (new Date(booking.scheduled_delivery_eta).getTime() -
+                new Date(booking.pickup_window_start).getTime()) /
+                60000,
+            ),
+          ) || null
+        : null;
 
     return {
       origin,
@@ -1055,8 +1056,7 @@ export class DispatchService {
       totalDistanceKm:
         toNumber(booking.total_distance_km),
 
-      // No confirmed duration field exists in the inspected booking schema.
-      estimatedDurationMinutes: null,
+      estimatedDurationMinutes,
 
       mapRenderingHints: {
         originMarkerColor: 'green',
