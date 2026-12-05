@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Query, Body, Headers } from '@nestjs/common';
+import { Controller, Get, Post, Query, Body, Headers, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ConsigneeService } from './consignee.service';
 
 @Controller('consignee')
@@ -40,5 +41,18 @@ export class ConsigneeController {
     const note = body?.note || body?.reason || body?.remarks;
 
     return this.consigneeService.submitReceiverOutcome(token, outcome, note, body);
+  }
+
+  @Post('portal/upload')
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadProofFile(
+    @Query('token') queryToken: string,
+    @Headers('x-share-token') headerToken: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string; originalname: string },
+  ) {
+    if (!file) {
+      throw new BadRequestException('File is required.');
+    }
+    return this.consigneeService.uploadProofToCloudinary(queryToken || headerToken, file);
   }
 }
