@@ -367,7 +367,8 @@ export class SupportService {
     const res = await this.db.query(
       `UPDATE support_tickets
        SET status = 'resolved', updated_at = NOW()
-       WHERE (id::text = $1 OR ticket_code = $1) AND customer_id = $2
+       WHERE (id::text = $1 OR REPLACE(ticket_code, '#', '') = REPLACE($1, '#', ''))
+         AND customer_id = $2
        RETURNING id, ticket_code, status, updated_at`,
       [ticketId, customer.id],
     );
