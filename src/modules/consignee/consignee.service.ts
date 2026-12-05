@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 
 @Injectable()
@@ -137,6 +137,17 @@ export class ConsigneeService {
 
     if (!bookingId) {
       throw new NotFoundException('Invalid or expired consignee portal token');
+    }
+
+    const otpCheck = await this.db.query(
+      `SELECT is_verified, verified_at FROM consignee_otp_verifications WHERE booking_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [bookingId],
+    );
+    if (!otpCheck.rows.length || (!otpCheck.rows[0].is_verified && !otpCheck.rows[0].verified_at)) {
+      throw new ConflictException({
+        code: 'OTP_NOT_VERIFIED',
+        message: 'Delivery OTP must be verified on the server before submitting outcome.',
+      });
     }
 
     const cleanOutcome = (outcome || 'full_acceptance').toLowerCase();
