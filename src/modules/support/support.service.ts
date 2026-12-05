@@ -363,7 +363,7 @@ export class SupportService {
   }
 
   async resolveTicket(userId: string, ticketId: string) {
-    await this.getTicketDetails(userId, ticketId);
+    await this.getTicketConversation(userId, ticketId);
     const res = await this.db.query(
       `UPDATE support_tickets
        SET status = 'resolved', updated_at = NOW()
