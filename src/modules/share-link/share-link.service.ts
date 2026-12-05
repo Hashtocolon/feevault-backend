@@ -103,7 +103,7 @@ export class ShareLinkService {
     }
 
     const baseUrl = (
-      process.env.APP_BASE_URL || 'https://crte.in'
+      process.env.APP_BASE_URL || 'https://zoopp-backend.onrender.com'
     ).replace(/\/+$/, '');
 
     const shareUrl =
@@ -111,7 +111,7 @@ export class ShareLinkService {
 
     // Temporary: use the working portal URL until a short-link
     // redirect and token-mapping mechanism is implemented.
-    const shortUrl = shareUrl;
+    const shortUrl = null;
 
     return {
       success: true,
