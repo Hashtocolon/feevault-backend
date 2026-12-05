@@ -1827,9 +1827,12 @@ t.handover_notes
         })
       : null;
 
+    const isOnRoad = ['at_pickup', 'loading', 'in_transit', 'en_route', 'at_checkpoint', 'at_delivery'].includes(
+      String(row.status || ''),
+    );
     const handoverLabel =
       row.destination_city
-        ? `${row.destination_city} Dock Handover${etaLabel ? ` (ETA ${etaLabel})` : ''}`
+        ? `${row.destination_city} Dock Handover${isOnRoad && etaLabel ? ` (ETA ${etaLabel})` : ''}`
         : 'Delivery Dock Handover';
 
     return {
