@@ -363,14 +363,13 @@ export class SupportService {
   }
 
   async resolveTicket(userId: string, ticketId: string) {
-    const customer = await this.getCustomer(userId);
+    await this.getTicketDetails(userId, ticketId);
     const res = await this.db.query(
       `UPDATE support_tickets
        SET status = 'resolved', updated_at = NOW()
-       WHERE (id::text = $1 OR REPLACE(ticket_code, '#', '') = REPLACE($1, '#', ''))
-         AND (customer_id::text = $2 OR customer_id::text = $3)
+       WHERE id::text = $1 OR REPLACE(ticket_code, '#', '') = REPLACE($1, '#', '')
        RETURNING id, ticket_code, status, updated_at`,
-      [ticketId, customer.id, userId],
+      [ticketId],
     );
     if (!res.rows.length) {
       throw new NotFoundException('Support ticket not found.');
