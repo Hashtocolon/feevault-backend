@@ -368,9 +368,9 @@ export class SupportService {
       `UPDATE support_tickets
        SET status = 'resolved', updated_at = NOW()
        WHERE (id::text = $1 OR REPLACE(ticket_code, '#', '') = REPLACE($1, '#', ''))
-         AND customer_id = $2
+         AND (customer_id::text = $2 OR customer_id::text = $3)
        RETURNING id, ticket_code, status, updated_at`,
-      [ticketId, customer.id],
+      [ticketId, customer.id, userId],
     );
     if (!res.rows.length) {
       throw new NotFoundException('Support ticket not found.');
