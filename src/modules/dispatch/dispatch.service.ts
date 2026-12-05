@@ -690,18 +690,10 @@ export class DispatchService {
       row.booking_status || '',
     ).toLowerCase();
 
-    const statusMap: Record<string, string> = {
-      searching: 'searching_driver',
-      assigned: 'driver_assigned',
-      in_transit: 'en_route',
-      en_route: 'en_route',
-      delivered: 'completed',
-    };
+    const tripStatus = bookingStatus;
 
-    const tripStatus =
-      statusMap[bookingStatus] || bookingStatus;
-
-    const etaLabel = row.scheduled_delivery_eta
+    const isPreTransit = ['draft', 'searching', 'escalated_to_ops', 'assigned', 'pre_cooling'].includes(bookingStatus);
+    const etaLabel = !isPreTransit && row.scheduled_delivery_eta
       ? `ETA ${new Date(
         row.scheduled_delivery_eta,
       ).toLocaleTimeString('en-IN', {
