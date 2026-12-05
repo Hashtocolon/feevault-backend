@@ -627,6 +627,9 @@ export class DashboardService {
         currentTempC: temp,
         tempStatus: temperatureStatus,
         status: row.shipment_status,
+        fareTotal: row.fare_total_minor != null ? (Number(row.fare_total_minor) / 100).toFixed(2) : '',
+        paymentStatus: row.payment_status ?? '',
+        refundStatus: row.refund_status ?? '',
         isPreCoolingActive,
         claim,
         actions,
@@ -711,6 +714,9 @@ export class DashboardService {
       'Claim Amount Minor',
       'Claim Amount Formatted',
       'Within 24 Hour Window',
+      'Fare Total',
+      'Payment Status',
+      'Refund Status',
     ];
 
     const csvCell = (value: any): string => {
@@ -736,6 +742,9 @@ export class DashboardService {
       shipment.claim?.amountMinor,
       shipment.claim?.amountFormatted,
       shipment.claim?.isWithin24HrWindow,
+      shipment.fareTotal,
+      shipment.paymentStatus,
+      shipment.refundStatus,
     ]);
 
     const csvContent =
