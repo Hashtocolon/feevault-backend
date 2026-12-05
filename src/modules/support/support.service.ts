@@ -73,8 +73,8 @@ export class SupportService {
         id AS booking_id,
         booking_ref AS shipment_number,
         status,
-        pickup_city,
-        drop_city,
+        origin_city,
+        destination_city,
         created_at
       FROM bookings
       WHERE customer_id = $1
@@ -109,8 +109,8 @@ export class SupportService {
         shipmentNumber: s.shipment_number,
         status: s.status,
         route:
-          s.pickup_city && s.drop_city
-            ? `${s.pickup_city} to ${s.drop_city}`
+          s.origin_city && s.destination_city
+            ? `${s.origin_city} to ${s.destination_city}`
             : s.shipment_number,
       })),
       issueCategories: [
