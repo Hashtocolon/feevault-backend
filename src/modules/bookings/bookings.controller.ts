@@ -81,8 +81,14 @@ export class BookingsController {
   @Get('bookings/payment/return/:merchantTransactionId')
   @Header('Content-Type', 'text/html')
   async paymentReturn(@Param('merchantTransactionId') id: string) {
-    await this.phonePeService.syncPaymentStatus(id);
-    return '<html><body style="font-family:sans-serif;text-align:center;padding:40px">Payment received. Please return to the ColdRoute app.</body></html>';
+    const r = await this.phonePeService.syncPaymentStatus(id);
+    const statusText = r.paymentStatus === 'paid' ? 'Payment Successful!' : 'Payment Received';
+    return `<html><body style="font-family:sans-serif;text-align:center;padding:40px">
+      <h2>${statusText}</h2>
+      <p>Booking ${r.bookingRef || ''} is ${r.paymentStatus}. Returning to the Zoop app...</p>
+      <script>setTimeout(function(){ window.location.href = 'coldroute://payment?status=${r.paymentStatus}&bookingRef=${r.bookingRef || ''}'; }, 800);</script>
+      <a href="coldroute://payment?status=${r.paymentStatus}&bookingRef=${r.bookingRef || ''}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#5F259F;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">Return to App</a>
+    </body></html>`;
   }
 
   @Get('bookings/active')
