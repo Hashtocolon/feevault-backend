@@ -31,7 +31,6 @@ const uploadDirectory = path.join(
 );
 
 @Controller('documents')
-@UseGuards(JwtAuthGuard)
 export class DocumentsController {
   constructor(
     private readonly documentsService: DocumentsService,
@@ -39,6 +38,7 @@ export class DocumentsController {
 
   // API 1: Fetch documents list
   @Get()
+  @UseGuards(JwtAuthGuard)
   async getDocuments(
     @CurrentUser('id') userId: string,
     @Query('category') category?: string,
@@ -58,6 +58,7 @@ export class DocumentsController {
 
   // API 2: Generate secure document download URL
   @Get(':docId/download')
+  @UseGuards(JwtAuthGuard)
   async getDownloadUrl(
     @Param('docId') docId: string,
     @CurrentUser('id') userId: string,
@@ -93,6 +94,7 @@ export class DocumentsController {
 
   // API 3: Upload customer document
   @Post('upload')
+  @UseGuards(JwtAuthGuard)
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage({
