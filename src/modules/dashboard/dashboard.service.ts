@@ -126,8 +126,13 @@ export class DashboardService {
          b.status::text AS status,
          b.origin_city,
          b.origin_address,
+         b.origin_lat,
+         b.origin_lng,
          b.destination_city,
          b.destination_address,
+         b.destination_lat,
+         b.destination_lng,
+         b.total_distance_km,
          b.pickup_window_start,
          b.scheduled_delivery_eta,
          b.vehicle_class::text AS vehicle_class,
@@ -143,12 +148,14 @@ export class DashboardService {
          d.hygiene_grade::text AS driver_hygiene_grade,
          v.registration_number AS vehicle_number,
          ts.chamber_temp_c AS live_temp_c,
+         ts.latitude AS live_lat,
+         ts.longitude AS live_lng,
          ts.recorded_at AS live_temp_at
        FROM bookings b
        LEFT JOIN drivers d ON d.id = b.assigned_driver_id
        LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
        LEFT JOIN LATERAL (
-         SELECT chamber_temp_c, recorded_at
+         SELECT chamber_temp_c, latitude, longitude, recorded_at
          FROM telematics_snapshots
          WHERE booking_id = b.id
          ORDER BY recorded_at DESC
@@ -175,6 +182,20 @@ export class DashboardService {
       return `+91 ${d.slice(0, 2)}XXX XX${d.slice(-3)}`;
     };
 
+    const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) *
+          Math.cos(toRad(lat2)) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
     return {
       totalActiveCount: result.rows.length,
       shipments: result.rows.map((row) => {
@@ -186,6 +207,39 @@ export class DashboardService {
           city: row.destination_city || null,
           line1: row.destination_address || null,
         };
+        const totalDistKm =
+          row.total_distance_km != null
+            ? Number(row.total_distance_km)
+            : row.origin_lat != null &&
+                row.origin_lng != null &&
+                row.destination_lat != null &&
+                row.destination_lng != null
+              ? Math.round(
+                  haversineKm(
+                    Number(row.origin_lat),
+                    Number(row.origin_lng),
+                    Number(row.destination_lat),
+                    Number(row.destination_lng),
+                  ) * 1.18,
+                )
+              : null;
+        const distanceRemainingKm =
+          row.live_lat != null &&
+          row.live_lng != null &&
+          row.destination_lat != null &&
+          row.destination_lng != null
+            ? Math.max(
+                0,
+                Math.round(
+                  haversineKm(
+                    Number(row.live_lat),
+                    Number(row.live_lng),
+                    Number(row.destination_lat),
+                    Number(row.destination_lng),
+                  ) * 1.18,
+                ),
+              )
+            : totalDistKm;
         const liveTemp =
           row.live_temp_c != null
             ? Number(row.live_temp_c)
@@ -213,7 +267,11 @@ export class DashboardService {
           booking_ref: row.booking_ref,
           status: row.status,
           originCity: row.origin_city,
+          originAddress: row.origin_address || row.origin_city || null,
           destinationCity: row.destination_city,
+          destinationAddress: row.destination_address || row.destination_city || null,
+          totalDistanceKm: totalDistKm,
+          distanceRemainingKm,
           pickupAddress: pickupObj,
           pickup_address: pickupObj,
           dropAddress: dropObj,
