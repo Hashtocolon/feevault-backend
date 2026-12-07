@@ -235,6 +235,24 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
     </div>`
         : ''
     }
+
+    <div id="claimCard" class="card" style="display:none;border-color:#FDE68A;background:#FFFBEB;">
+      <div class="card-kicker" style="color:#92400E;">Step 3 · Raise Cold-Chain Claim</div>
+      <select id="claimCat" class="notes-input" style="margin-top:0;background:#FFF;">
+        <option value="temperature_excursion">Temperature Excursion (&gt;3°C)</option>
+        <option value="cargo_damage">Cargo Thawing / Spoilage</option>
+        <option value="physical_shortage">Partial Shortage at Dock</option>
+        <option value="other">Seal / Other Issue</option>
+      </select>
+      <input id="claimAmt" class="notes-input" type="number" min="1" placeholder="Estimated Claim Amount (₹)" style="background:#FFF;" />
+      <textarea id="claimDesc" class="notes-input" rows="3" placeholder="Describe temperature issue, damaged cartons..." style="background:#FFF;"></textarea>
+      <div style="margin-top:10px;">
+        <label style="font-size:11px;font-weight:800;color:#64748B;display:block;margin-bottom:4px;">EVIDENCE PHOTO (OPTIONAL IN WEB / JPG, PNG)</label>
+        <input id="claimPhoto" type="file" accept="image/*" multiple style="font-size:12px;" />
+      </div>
+      <button id="submitClaimBtn" type="button" class="submit-full" style="background:#DC2626;">Submit Claim to Admin</button>
+      <div id="claimMsg" class="msg"></div>
+    </div>
   </div>
 
   <script>
@@ -266,13 +284,68 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
             });
             var json = await res.json();
             if (!res.ok) throw new Error(json.message || 'Driver must verify Delivery OTP first.');
-            msg.style.color = '#059669';
-            msg.textContent = 'e-POD Handover Recorded Successfully ✓';
+            if (selectedOutcome === 'excursion_claim') {
+              msg.style.color = '#D97706';
+              msg.textContent = 'Issue noted. Fill the claim details below to submit to Admin:';
+              var cc = document.getElementById('claimCard');
+              if (cc) {
+                cc.style.display = 'block';
+                cc.scrollIntoView({ behavior: 'smooth' });
+              }
+            } else {
+              msg.style.color = '#059669';
+              msg.textContent = 'e-POD Handover Recorded Successfully ✓';
+            }
           } catch (err) {
             msg.style.color = '#DC2626';
             msg.textContent = err.message || 'Driver must verify Delivery OTP first.';
           } finally {
             submitBtn.disabled = false;
+          }
+        });
+      }
+      var submitClaimBtn = document.getElementById('submitClaimBtn');
+      if (submitClaimBtn) {
+        submitClaimBtn.addEventListener('click', async function () {
+          var cMsg = document.getElementById('claimMsg');
+          var cat = document.getElementById('claimCat').value;
+          var amt = Number(document.getElementById('claimAmt').value);
+          var desc = (document.getElementById('claimDesc').value || '').trim();
+          var files = document.getElementById('claimPhoto').files;
+          if (!amt || amt <= 0) {
+            cMsg.style.color = '#DC2626';
+            cMsg.textContent = 'Please enter a valid claim amount in ₹.';
+            return;
+          }
+          if (!desc) {
+            cMsg.style.color = '#DC2626';
+            cMsg.textContent = 'Please enter issue description.';
+            return;
+          }
+          submitClaimBtn.disabled = true;
+          cMsg.style.color = '#64748B';
+          cMsg.textContent = 'Submitting claim...';
+          try {
+            var fd = new FormData();
+            fd.append('token', TOKEN);
+            fd.append('claimCategory', cat);
+            fd.append('claimValueMinor', String(Math.round(amt * 100)));
+            fd.append('issueDescription', desc);
+            for (var i = 0; i < files.length; i++) {
+              fd.append('evidenceFiles', files[i]);
+            }
+            var r = await fetch('/api/v1/consignee/portal/claim?token=' + encodeURIComponent(TOKEN), {
+              method: 'POST',
+              body: fd
+            });
+            var j = await r.json();
+            if (!r.ok) throw new Error(j.message || 'Could not submit claim');
+            cMsg.style.color = '#059669';
+            cMsg.textContent = j.message || 'Claim submitted successfully ✓';
+          } catch (e) {
+            cMsg.style.color = '#DC2626';
+            cMsg.textContent = e.message || 'Claim submission failed.';
+            submitClaimBtn.disabled = false;
           }
         });
       }

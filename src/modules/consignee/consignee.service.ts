@@ -266,6 +266,87 @@ export class ConsigneeService {
     };
   }
 
+  async submitPortalClaim(
+    token: string,
+    body: {
+      claimCategory?: string;
+      claimValueMinor?: number | string;
+      issueDescription?: string;
+    },
+    files: Array<{ originalname: string; mimetype: string; buffer?: Buffer; path?: string }> = [],
+  ) {
+    if (!token) throw new BadRequestException('Token is required');
+    const res = await this.db.query(
+      `SELECT b.id AS booking_id, b.customer_id, b.booking_ref, cov.is_verified, cov.verified_at
+       FROM bookings b
+       LEFT JOIN consignee_otp_verifications cov ON cov.booking_id = b.id
+       WHERE b.share_token = $1 OR cov.share_token = $1
+       LIMIT 1`,
+      [token],
+    );
+    if (!res.rows.length) {
+      throw new NotFoundException('Invalid or expired consignee portal token');
+    }
+    const row = res.rows[0];
+    if (!row.is_verified && !row.verified_at) {
+      throw new ConflictException('Delivery OTP must be verified before raising a claim.');
+    }
+
+    const allowedCategories = [
+      'temperature_excursion',
+      'cargo_damage',
+      'physical_shortage',
+      'delay',
+      'other',
+    ];
+    const category = allowedCategories.includes(String(body?.claimCategory || ''))
+      ? String(body.claimCategory)
+      : 'temperature_excursion';
+    const valueMinor = Number(body?.claimValueMinor);
+    if (!Number.isSafeInteger(valueMinor) || valueMinor <= 0) {
+      throw new BadRequestException('Please enter a valid claim amount in ₹');
+    }
+    const desc = String(body?.issueDescription || '').trim();
+    if (!desc) {
+      throw new BadRequestException('Issue description is required');
+    }
+
+    const claimCode = `CLM-${new Date().getFullYear()}-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const ins = await this.db.query(
+      `INSERT INTO claims (
+         claim_code, booking_id, customer_id, claim_category,
+         claim_value_minor, evidence_type, issue_description,
+         incident_datetime, is_within_24hr_window, status, filed_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 'photos_and_probe', $6, NOW(), TRUE, 'under_review', NOW())
+       RETURNING id, claim_code`,
+      [claimCode, row.booking_id, row.customer_id, category, valueMinor, desc],
+    );
+
+    const claimRow = ins.rows[0];
+    for (const f of files) {
+      const rel = f.path ? f.path.replace(/\\/g, '/') : `uploads/claims/${f.originalname}`;
+      await this.db.query(
+        `INSERT INTO claim_evidence_files (claim_id, label, file_url, file_source)
+         VALUES ($1, $2, $3, 'customer_upload')`,
+        [claimRow.id, f.originalname || 'evidence.jpg', rel],
+      );
+    }
+
+    await this.db.query(
+      `UPDATE bookings SET status = 'disputed', updated_at = NOW() WHERE id = $1`,
+      [row.booking_id],
+    );
+
+    return {
+      success: true,
+      claimId: claimRow.claim_code,
+      bookingRef: row.booking_ref,
+      status: 'under_review',
+      message: `Claim ${claimRow.claim_code} submitted for Operations review.`,
+    };
+  }
+
   async uploadProofToCloudinary(
     token: string,
     file: { buffer: Buffer; mimetype: string; originalname: string },

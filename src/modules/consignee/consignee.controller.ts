@@ -9,9 +9,14 @@ import {
   Res,
   UseInterceptors,
   UploadedFile,
+  UploadedFiles,
   BadRequestException,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { randomUUID } from 'crypto';
+import * as path from 'path';
+import * as fs from 'fs';
 import { Request, Response } from 'express';
 import { ConsigneeService } from './consignee.service';
 import { renderConsigneePortalHtml, renderConsigneeErrorHtml } from './consignee-portal.html';
@@ -74,6 +79,33 @@ export class ConsigneeController {
     const note = body?.note || body?.reason || body?.remarks;
 
     return this.consigneeService.submitReceiverOutcome(token, outcome, note, body);
+  }
+
+  @Post('portal/claim')
+  @UseInterceptors(
+    FilesInterceptor('evidenceFiles', 5, {
+      storage: diskStorage({
+        destination: (_req, _file, cb) => {
+          const dir = path.join(process.cwd(), 'uploads', 'claims');
+          fs.mkdirSync(dir, { recursive: true });
+          cb(null, dir);
+        },
+        filename: (_req, file, cb) => {
+          const ext = path.extname(file.originalname || '.jpg').toLowerCase() || '.jpg';
+          cb(null, `${randomUUID()}${ext}`);
+        },
+      }),
+      limits: { fileSize: 10 * 1024 * 1024, files: 5 },
+    }),
+  )
+  async submitPortalClaim(
+    @Body() body: any,
+    @Query('token') queryToken: string,
+    @Headers('x-share-token') headerToken: string | undefined,
+    @UploadedFiles() files: any[],
+  ) {
+    const token = body?.token || queryToken || headerToken;
+    return this.consigneeService.submitPortalClaim(token, body, files || []);
   }
 
   @Post('portal/upload')
