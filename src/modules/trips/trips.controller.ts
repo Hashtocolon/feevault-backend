@@ -7,11 +7,14 @@ import {
   Body,
   Query,
   Res,
+  Req,
   UseGuards,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import * as crypto from 'crypto';
 import { DispatchService } from '../dispatch/dispatch.service';
 import { RatingService } from './rating.service';
 import { AnalyticsService } from './analytics.service';
@@ -225,6 +228,72 @@ export class TripsController {
       userId,
     );
 
+    const fileName = `ColdRoute_TempCertificate_${bookingId}.pdf`;
+
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${fileName}"`,
+    );
+
+    return response.send(pdf);
+  }
+
+  private signExportParams(bookingId: string, uid: string, expires: number): string {
+    const secret = process.env.JWT_SECRET || 'zoop-temp-export-secret';
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${bookingId}:${uid}:${expires}`)
+      .digest('hex');
+  }
+
+  // API 3A: Generate Signed Download URL for Mobile / Browser Download
+  @UseGuards(JwtAuthGuard)
+  @Get(':bookingId/analytics/export-url')
+  async getTemperaturePdfDownloadUrl(
+    @Param('bookingId') bookingId: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: Request,
+  ) {
+    // Verify ownership by checking analytics access
+    await this.analyticsService.getDoorLog(bookingId, userId);
+
+    const expires = Date.now() + 5 * 60 * 1000;
+    const token = this.signExportParams(bookingId, userId, expires);
+    const proto =
+      (request.headers['x-forwarded-proto'] as string)?.split(',')[0] ||
+      request.protocol ||
+      'https';
+    const host = request.get('host') || 'zoopp-backend.onrender.com';
+    const downloadUrl = `${proto}://${host}/api/v1/trips/${bookingId}/analytics/export-file?uid=${encodeURIComponent(userId)}&expires=${expires}&token=${token}`;
+
+    return {
+      downloadUrl,
+      fileName: `ColdRoute_TempCertificate_${bookingId}.pdf`,
+      expiresAt: new Date(expires).toISOString(),
+    };
+  }
+
+  // API 3B: Public Signed File Endpoint for Direct Browser/OS PDF Download
+  @Get(':bookingId/analytics/export-file')
+  async downloadSignedTemperaturePdf(
+    @Param('bookingId') bookingId: string,
+    @Query('uid') uid: string,
+    @Query('expires') expiresStr: string,
+    @Query('token') token: string,
+    @Res() response: Response,
+  ) {
+    const expires = Number(expiresStr);
+    if (!uid || !token || !Number.isFinite(expires) || Date.now() > expires) {
+      throw new UnauthorizedException('Download link is invalid or expired.');
+    }
+
+    const expected = this.signExportParams(bookingId, uid, expires);
+    if (token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+      throw new UnauthorizedException('Invalid download signature.');
+    }
+
+    const pdf = await this.analyticsService.exportTemperaturePdf(bookingId, uid);
     const fileName = `ColdRoute_TempCertificate_${bookingId}.pdf`;
 
     response.setHeader('Content-Type', 'application/pdf');
