@@ -195,7 +195,9 @@ export class ConsigneeService {
     const finalStatus =
       cleanOutcome.includes('reject') || cleanOutcome.includes('fail')
         ? 'delivery_rejected'
-        : 'delivered';
+        : cleanOutcome.includes('excursion')
+          ? 'disputed'
+          : 'delivered';
 
     // Update bookings status
     try {
@@ -217,11 +219,48 @@ export class ConsigneeService {
       } catch (err) {}
     }
 
+    let escalationTicketCode: string | null = null;
+    if (finalStatus === 'delivery_rejected') {
+      try {
+        const bInfo = await this.db.query(
+          `SELECT customer_id, booking_ref FROM bookings WHERE id = $1 LIMIT 1`,
+          [bookingId],
+        );
+        const custId = bInfo.rows[0]?.customer_id;
+        const bRef = bInfo.rows[0]?.booking_ref || bookingId;
+        if (custId) {
+          escalationTicketCode = `REJ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+          await this.db.query(
+            `INSERT INTO support_tickets
+              (ticket_code, customer_id, booking_id, issue_category, title, description, status)
+             VALUES ($1, $2, $3, 'delivery_rejected', 'Full Delivery Rejection Escalation', $4, 'open')`,
+            [
+              escalationTicketCode,
+              custId,
+              bookingId,
+              `Receiver rejected full delivery for ${bRef}. Notes: ${note || 'None'}`,
+            ],
+          );
+        }
+      } catch {}
+    }
+
+    const nextStep =
+      finalStatus === 'delivery_rejected'
+        ? 'delivery_resolution'
+        : cleanOutcome.includes('excursion')
+          ? 'file_claim'
+          : cleanOutcome.includes('partial')
+            ? 'partial_claim_optional'
+            : 'rate_trip';
+
     return {
       success: true,
       bookingId,
       outcome: cleanOutcome,
       status: finalStatus,
+      escalationTicketCode,
+      nextStep,
       message: 'Receiver delivery outcome submitted successfully',
       timestamp: new Date().toISOString(),
     };
