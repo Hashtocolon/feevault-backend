@@ -334,9 +334,9 @@ export class ClaimsService {
 
     const bookingResult = await pool.query(
       `
-      SELECT id, booking_ref
+      SELECT id, booking_ref, status, updated_at, created_at
       FROM bookings
-      WHERE booking_ref = $1
+      WHERE (booking_ref = $1 OR id::text = $1)
         AND customer_id = $2
       LIMIT 1
       `,
@@ -351,7 +351,7 @@ export class ClaimsService {
 
     const booking = bookingResult.rows[0];
 
-    // Get e-POD submission time for the 24-hour claim window.
+    // Get e-POD submission time for the 24-hour claim window (or fallback to delivered/disputed/rejected timestamp).
     const epodResult = await pool.query(
       `
       SELECT submitted_at
@@ -362,15 +362,20 @@ export class ClaimsService {
       [booking.id],
     );
 
-    if (!epodResult.rows.length) {
+    let epodSubmittedAt: Date;
+    if (epodResult.rows.length) {
+      epodSubmittedAt = new Date(epodResult.rows[0].submitted_at);
+    } else if (
+      ['delivered', 'completed', 'disputed', 'delivery_rejected'].includes(
+        String(booking.status || '').toLowerCase(),
+      )
+    ) {
+      epodSubmittedAt = new Date(booking.updated_at || booking.created_at || Date.now());
+    } else {
       throw new BadRequestException(
-        'Claim cannot be submitted because e-POD is not available',
+        'Claim cannot be submitted before delivery or handover',
       );
     }
-
-    const epodSubmittedAt = new Date(
-      epodResult.rows[0].submitted_at,
-    );
 
     const now = new Date();
 
