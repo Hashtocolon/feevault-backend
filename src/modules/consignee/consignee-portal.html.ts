@@ -173,7 +173,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
       ${
         otpVerified
           ? `<div class="verified-banner">Delivery OTP Verified by Driver ✓</div>`
-          : ''
+          : `<p style="font-size:11px;color:#64748B;margin-top:8px;">Once the driver enters this OTP at delivery, receiver delivery outcome options will unlock.</p>`
       }
     </div>
 
@@ -221,18 +221,20 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
       <div class="sla-line">Required SLA Range: <strong>${slaText}</strong></div>
     </div>
 
-    <div class="card">
-      <div class="card-kicker">Receiver Delivery Outcome (Optional Sign-Off)</div>
+    ${
+      otpVerified
+        ? `<div class="card">
+      <div class="card-kicker">Select Receiver Delivery Outcome</div>
       <div class="outcome-grid">
         <button type="button" class="outcome-btn selected" data-val="full_acceptance">Full Acceptance</button>
-        <button type="button" class="outcome-btn" data-val="partial_acceptance">Partial Acceptance</button>
-        <button type="button" class="outcome-btn" data-val="excursion_claim">Excursion Claim</button>
-        <button type="button" class="outcome-btn" data-val="full_rejection">Full Rejection</button>
+        <button type="button" class="outcome-btn" data-val="excursion_claim">Report Issue / Claim</button>
       </div>
-      <input id="receiverNotes" class="notes-input" type="text" placeholder="Optional dock notes / carton remarks..." />
+      <input id="receiverNotes" class="notes-input" type="text" placeholder="Optional dock notes / issue remarks..." />
       <button id="submitOutcomeBtn" type="button" class="submit-full">Confirm &amp; Sign e-POD</button>
       <div id="outcomeMsg" class="msg"></div>
-    </div>
+    </div>`
+        : ''
+    }
   </div>
 
   <script>
