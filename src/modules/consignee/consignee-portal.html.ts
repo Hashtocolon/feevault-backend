@@ -229,12 +229,31 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
         <button type="button" class="outcome-btn selected" data-val="full_acceptance">Full Acceptance</button>
         <button type="button" class="outcome-btn" data-val="excursion_claim">Report Issue / Claim</button>
       </div>
-      <input id="receiverNotes" class="notes-input" type="text" placeholder="Optional dock notes / issue remarks..." />
-      <button id="submitOutcomeBtn" type="button" class="submit-full">Confirm &amp; Sign e-POD</button>
+      <button id="submitOutcomeBtn" type="button" class="submit-full" style="margin-top:12px;">Confirm &amp; Sign e-POD</button>
       <div id="outcomeMsg" class="msg"></div>
     </div>`
         : ''
     }
+
+    <div id="ratingCard" class="card" style="display:none;border-color:#A7F3D0;background:#ECFDF5;">
+      <div class="card-kicker" style="color:#065F46;">Step 3 · Rate Cold-Chain Delivery</div>
+      <div id="starRow" style="display:flex;justify-content:center;gap:10px;margin:8px 0;">
+        <button type="button" class="star-btn" data-s="1" style="font-size:32px;background:none;border:none;cursor:pointer;color:#CBD5E1;">★</button>
+        <button type="button" class="star-btn" data-s="2" style="font-size:32px;background:none;border:none;cursor:pointer;color:#CBD5E1;">★</button>
+        <button type="button" class="star-btn" data-s="3" style="font-size:32px;background:none;border:none;cursor:pointer;color:#CBD5E1;">★</button>
+        <button type="button" class="star-btn" data-s="4" style="font-size:32px;background:none;border:none;cursor:pointer;color:#CBD5E1;">★</button>
+        <button type="button" class="star-btn" data-s="5" style="font-size:32px;background:none;border:none;cursor:pointer;color:#CBD5E1;">★</button>
+      </div>
+      <div style="font-size:11px;font-weight:800;color:#065F46;margin:8px 0 6px;">REEFER HYGIENE OBSERVED</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+        <button type="button" class="grade-btn selected" data-g="grade_a" style="padding:8px;border-radius:10px;border:1.5px solid #059669;background:#D1FAE5;font-size:12px;font-weight:800;color:#059669;cursor:pointer;">Grade A</button>
+        <button type="button" class="grade-btn" data-g="grade_b" style="padding:8px;border-radius:10px;border:1.5px solid #E2E8F0;background:#FFF;font-size:12px;font-weight:800;color:#0F172A;cursor:pointer;">Grade B</button>
+        <button type="button" class="grade-btn" data-g="grade_c" style="padding:8px;border-radius:10px;border:1.5px solid #E2E8F0;background:#FFF;font-size:12px;font-weight:800;color:#0F172A;cursor:pointer;">Grade C</button>
+      </div>
+      <textarea id="ratingFeedback" class="notes-input" rows="2" placeholder="Remarks &amp; feedback (optional)..." style="background:#FFF;"></textarea>
+      <button id="submitRatingBtn" type="button" class="submit-full" style="background:#059669;">Submit Trip Rating</button>
+      <div id="ratingMsg" class="msg"></div>
+    </div>
 
     <div id="claimCard" class="card" style="display:none;border-color:#FDE68A;background:#FFFBEB;">
       <div class="card-kicker" style="color:#92400E;">Step 3 · Raise Cold-Chain Claim</div>
@@ -259,20 +278,45 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
     (function () {
       var TOKEN = ${safeToken};
       var selectedOutcome = 'full_acceptance';
+      var outcomeLocked = false;
+      var ratingStars = 0;
+      var selectedGrade = 'grade_a';
 
       document.querySelectorAll('.outcome-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
+          if (outcomeLocked) return;
           document.querySelectorAll('.outcome-btn').forEach(function (b) { b.classList.remove('selected'); });
           btn.classList.add('selected');
           selectedOutcome = btn.getAttribute('data-val') || 'full_acceptance';
         });
       });
 
+      document.querySelectorAll('.star-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          ratingStars = Number(btn.getAttribute('data-s'));
+          document.querySelectorAll('.star-btn').forEach(function (s) {
+            s.style.color = Number(s.getAttribute('data-s')) <= ratingStars ? '#EAB308' : '#CBD5E1';
+          });
+        });
+      });
+
+      document.querySelectorAll('.grade-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          selectedGrade = btn.getAttribute('data-g') || 'grade_a';
+          document.querySelectorAll('.grade-btn').forEach(function (g) {
+            var act = g === btn;
+            g.style.borderColor = act ? '#059669' : '#E2E8F0';
+            g.style.background = act ? '#D1FAE5' : '#FFF';
+            g.style.color = act ? '#059669' : '#0F172A';
+          });
+        });
+      });
+
       var submitBtn = document.getElementById('submitOutcomeBtn');
       if (submitBtn) {
         submitBtn.addEventListener('click', async function () {
+          if (outcomeLocked) return;
           var msg = document.getElementById('outcomeMsg');
-          var note = (document.getElementById('receiverNotes').value || '').trim();
           submitBtn.disabled = true;
           msg.style.color = '#64748B';
           msg.textContent = 'Submitting e-POD outcome...';
@@ -280,10 +324,16 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
             var res = await fetch('/api/v1/consignee/portal/outcome?token=' + encodeURIComponent(TOKEN), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: TOKEN, outcome: selectedOutcome, note: note })
+              body: JSON.stringify({ token: TOKEN, outcome: selectedOutcome })
             });
             var json = await res.json();
             if (!res.ok) throw new Error(json.message || 'Driver must verify Delivery OTP first.');
+            outcomeLocked = true;
+            document.querySelectorAll('.outcome-btn').forEach(function (b) {
+              b.disabled = true;
+              b.style.opacity = b.classList.contains('selected') ? '1' : '0.45';
+              b.style.cursor = 'not-allowed';
+            });
             if (selectedOutcome === 'excursion_claim') {
               msg.style.color = '#D97706';
               msg.textContent = 'Issue noted. Fill the claim details below to submit to Admin:';
@@ -294,13 +344,53 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
               }
             } else {
               msg.style.color = '#059669';
-              msg.textContent = 'e-POD Handover Recorded Successfully ✓';
+              msg.textContent = 'Full Acceptance Confirmed ✓ · Please rate your delivery below:';
+              var rc = document.getElementById('ratingCard');
+              if (rc) {
+                rc.style.display = 'block';
+                rc.scrollIntoView({ behavior: 'smooth' });
+              }
             }
           } catch (err) {
             msg.style.color = '#DC2626';
             msg.textContent = err.message || 'Driver must verify Delivery OTP first.';
-          } finally {
             submitBtn.disabled = false;
+          }
+        });
+      }
+
+      var submitRatingBtn = document.getElementById('submitRatingBtn');
+      if (submitRatingBtn) {
+        submitRatingBtn.addEventListener('click', async function () {
+          var rMsg = document.getElementById('ratingMsg');
+          if (ratingStars < 1) {
+            rMsg.style.color = '#DC2626';
+            rMsg.textContent = 'Please tap 1 to 5 stars above.';
+            return;
+          }
+          var fb = (document.getElementById('ratingFeedback').value || '').trim();
+          submitRatingBtn.disabled = true;
+          rMsg.style.color = '#64748B';
+          rMsg.textContent = 'Submitting rating...';
+          try {
+            var r = await fetch('/api/v1/consignee/portal/rating?token=' + encodeURIComponent(TOKEN), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: TOKEN,
+                ratingStars: ratingStars,
+                hygieneGradeObserved: selectedGrade,
+                feedback: fb
+              })
+            });
+            var j = await r.json();
+            if (!r.ok) throw new Error(j.message || 'Could not submit rating');
+            rMsg.style.color = '#059669';
+            rMsg.textContent = 'Rating saved ✓ · Handover complete (this link is now closed).';
+          } catch (e) {
+            rMsg.style.color = '#DC2626';
+            rMsg.textContent = e.message || 'Rating submission failed.';
+            submitRatingBtn.disabled = false;
           }
         });
       }

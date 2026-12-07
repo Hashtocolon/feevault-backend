@@ -108,6 +108,16 @@ export class ConsigneeController {
     return this.consigneeService.submitPortalClaim(token, body, files || []);
   }
 
+  @Post('portal/rating')
+  async submitPortalRating(
+    @Body() body: any,
+    @Query('token') queryToken: string,
+    @Headers('x-share-token') headerToken?: string,
+  ) {
+    const token = body?.token || queryToken || headerToken;
+    return this.consigneeService.submitPortalRating(token, body);
+  }
+
   @Post('portal/upload')
   @UseInterceptors(FileInterceptor('file'))
   async uploadProofFile(

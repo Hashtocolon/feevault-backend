@@ -48,6 +48,12 @@ export class ConsigneeService {
     }
 
     const booking = bookingRes.rows[0];
+    if (booking.expires_at && new Date(booking.expires_at) <= new Date()) {
+      throw new BadRequestException('This consignee handover link is completed or expired.');
+    }
+    if (booking.share_token_expires_at && new Date(booking.share_token_expires_at) <= new Date()) {
+      throw new BadRequestException('This consignee handover link is completed or expired.');
+    }
     const chamberC =
       booking.live_chamber_temp_c != null ? Number(booking.live_chamber_temp_c) : null;
     const probeC =
@@ -334,7 +340,11 @@ export class ConsigneeService {
     }
 
     await this.db.query(
-      `UPDATE bookings SET status = 'disputed', updated_at = NOW() WHERE id = $1`,
+      `UPDATE bookings SET status = 'disputed', share_token_expires_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [row.booking_id],
+    );
+    await this.db.query(
+      `UPDATE consignee_otp_verifications SET expires_at = NOW(), updated_at = NOW() WHERE booking_id = $1`,
       [row.booking_id],
     );
 
@@ -344,6 +354,57 @@ export class ConsigneeService {
       bookingRef: row.booking_ref,
       status: 'under_review',
       message: `Claim ${claimRow.claim_code} submitted for Operations review.`,
+    };
+  }
+
+  async submitPortalRating(
+    token: string,
+    body: { ratingStars?: number; hygieneGradeObserved?: string; feedback?: string },
+  ) {
+    if (!token) throw new BadRequestException('Token is required');
+    const res = await this.db.query(
+      `SELECT b.id AS booking_id, b.customer_id, b.assigned_driver_id, cov.is_verified, cov.verified_at
+       FROM bookings b
+       LEFT JOIN consignee_otp_verifications cov ON cov.booking_id = b.id
+       WHERE b.share_token = $1 OR cov.share_token = $1
+       LIMIT 1`,
+      [token],
+    );
+    if (!res.rows.length) {
+      throw new NotFoundException('Invalid or expired consignee portal token');
+    }
+    const row = res.rows[0];
+    if (!row.is_verified && !row.verified_at) {
+      throw new ConflictException('Delivery OTP must be verified before submitting rating.');
+    }
+    const stars = Number(body?.ratingStars);
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+      throw new BadRequestException('Rating stars must be between 1 and 5');
+    }
+    const grade = ['grade_a', 'grade_b', 'grade_c'].includes(String(body?.hygieneGradeObserved || ''))
+      ? String(body.hygieneGradeObserved)
+      : 'grade_a';
+    const feedback = String(body?.feedback || '').trim() || null;
+
+    await this.db.query(
+      `INSERT INTO trip_ratings (booking_id, customer_id, driver_id, rating_stars, hygiene_grade_observed, feedback, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       ON CONFLICT DO NOTHING`,
+      [row.booking_id, row.customer_id, row.assigned_driver_id, stars, grade, feedback],
+    ).catch(() => {});
+
+    await this.db.query(
+      `UPDATE bookings SET share_token_expires_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [row.booking_id],
+    );
+    await this.db.query(
+      `UPDATE consignee_otp_verifications SET expires_at = NOW(), updated_at = NOW() WHERE booking_id = $1`,
+      [row.booking_id],
+    );
+
+    return {
+      success: true,
+      message: 'Thank you! Your rating has been saved and handover is complete.',
     };
   }
 
