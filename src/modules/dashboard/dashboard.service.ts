@@ -491,10 +491,7 @@ export class DashboardService {
          LIMIT 1
        ) latest_claim ON TRUE
 
-       ORDER BY COALESCE(
-         f.pickup_date::timestamptz,
-         f.created_at
-       ) DESC
+       ORDER BY f.created_at DESC
 
        LIMIT $5 OFFSET $6`,
       [userId, status, search, dateRange, limit, offset],
