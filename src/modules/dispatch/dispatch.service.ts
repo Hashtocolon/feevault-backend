@@ -1001,6 +1001,7 @@ export class DispatchService {
         booking.origin_city ||
         booking.origin_address ||
         'Origin',
+      address: booking.origin_address || null,
       lat: toNumber(booking.origin_lat),
       lng: toNumber(booking.origin_lng),
     };
@@ -1010,6 +1011,7 @@ export class DispatchService {
         booking.destination_city ||
         booking.destination_address ||
         'Destination',
+      address: booking.destination_address || null,
       lat: toNumber(booking.destination_lat),
       lng: toNumber(booking.destination_lng),
     };
