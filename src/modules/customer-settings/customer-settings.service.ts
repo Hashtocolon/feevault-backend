@@ -217,10 +217,18 @@ export class CustomerSettingsService {
       );
     }
 
+    const kycAlreadyAdded = Boolean(
+      customer.gstin ||
+      customer.fssai_license_number ||
+      customer.is_gstin_verified ||
+      customer.is_fssai_verified,
+    );
+
     if (
-      companyName !== undefined ||
-      gstin !== undefined ||
-      fssaiLicense !== undefined
+      !kycAlreadyAdded &&
+      (companyName !== undefined ||
+        gstin !== undefined ||
+        fssaiLicense !== undefined)
     ) {
       await this.db.query(
         `
