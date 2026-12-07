@@ -414,6 +414,8 @@ export class DashboardService {
          ) AS pickup_date,
 
          f.shipment_status,
+         f.temp_band::text AS temp_band,
+         f.total_distance_km,
          f.sla_min_temp_c,
          f.sla_max_temp_c,
          f.target_setpoint_c,
@@ -609,8 +611,17 @@ export class DashboardService {
       const maxLabel =
         maxTemp == null ? null : `${maxTemp}°C`;
 
-      const tempBandLabel =
-        targetTemp != null
+      const bandPrefix = row.temp_band
+        ? String(row.temp_band).replace(/_/g, ' ').toUpperCase()
+        : null;
+
+      const tempBandLabel = bandPrefix
+        ? targetTemp != null
+          ? `${bandPrefix} · ${targetTemp > 0 ? `+${targetTemp}` : targetTemp}°C`
+          : minLabel && maxLabel
+            ? `${bandPrefix} · ${minLabel} to ${maxLabel}`
+            : bandPrefix
+        : targetTemp != null
           ? `Target: ${targetTemp}°C`
           : minLabel && maxLabel
             ? `Target range: ${minLabel} to ${maxLabel}`
@@ -649,7 +660,9 @@ export class DashboardService {
           row.destination_city || row.destination_address,
         destinationAddress: row.destination_address || null,
         pickupDate: row.pickup_date,
+        totalDistanceKm: row.total_distance_km != null ? Number(row.total_distance_km) : null,
         cargoDescription: row.cargo_description,
+        tempBand: row.temp_band || null,
         tempBandLabel,
         currentTempC: temp,
         tempStatus: temperatureStatus,
