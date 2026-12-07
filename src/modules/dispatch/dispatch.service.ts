@@ -579,6 +579,9 @@ export class DispatchService {
        b.scheduled_delivery_eta,
        b.origin_city,
        b.destination_city,
+       b.destination_lat,
+       b.destination_lng,
+       b.total_distance_km,
        b.digital_seal_number,
        b.is_seal_locked,
 
@@ -714,6 +717,31 @@ export class DispatchService {
     const driverGpsAvailable =
       source === 'dual' || source === 'driver_mobile';
 
+    let distanceRemainingKm: number | null =
+      row.total_distance_km != null ? Number(row.total_distance_km) : null;
+    if (['delivered', 'completed'].includes(bookingStatus)) {
+      distanceRemainingKm = 0;
+    } else if (
+      row.latitude != null &&
+      row.longitude != null &&
+      row.destination_lat != null &&
+      row.destination_lng != null
+    ) {
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const lat1 = Number(row.latitude);
+      const lon1 = Number(row.longitude);
+      const lat2 = Number(row.destination_lat);
+      const lon2 = Number(row.destination_lng);
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      const straightKm = 6371 * c;
+      distanceRemainingKm = Math.round(straightKm * 1.18 * 10) / 10;
+    }
+
     return {
       bookingRef: row.booking_ref,
       tripStatus,
@@ -740,8 +768,7 @@ export class DispatchService {
             ? null
             : Number(row.heading_deg),
 
-        // Requires live route-distance calculation.
-        distanceRemainingKm: null,
+        distanceRemainingKm,
         etaLabel,
 
         // No road-name field is currently available.
