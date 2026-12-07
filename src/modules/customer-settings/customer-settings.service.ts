@@ -26,10 +26,25 @@ export class CustomerSettingsService {
       SELECT
         cp.id,
         cp.company_name,
+        cp.trade_name,
+        cp.display_name,
+        cp.billing_phone,
+        cp.billing_email,
+        cp.pan,
+        cp.pan_number,
         cp.gstin,
+        cp.gstin_status,
         cp.is_gstin_verified,
+        cp.fssai_number,
         cp.fssai_license_number,
+        cp.fssai_status,
         cp.is_fssai_verified,
+        cp.address_line1,
+        cp.address_line2,
+        cp.city,
+        cp.state,
+        cp.pincode,
+        cp.is_profile_complete,
         u.id AS user_id,
         u.full_name,
         u.mobile_number,
@@ -109,28 +124,51 @@ export class CustomerSettingsService {
     const utilisedCredit = Number(credit?.utilised_credit_minor ?? 0);
     const availableCredit = Math.max(0, creditLimit - utilisedCredit);
 
-    const isGstinVerified = Boolean(customer.is_gstin_verified);
-    const isFssaiVerified = Boolean(customer.is_fssai_verified);
+    const panNumber = customer.pan_number || customer.pan || null;
+    const fssaiNumber = customer.fssai_license_number || customer.fssai_number || null;
+    const isGstinVerified = Boolean(
+      customer.is_gstin_verified ||
+      String(customer.gstin_status || '').toLowerCase() === 'verified' ||
+      customer.gstin,
+    );
+    const isFssaiVerified = Boolean(
+      customer.is_fssai_verified ||
+      String(customer.fssai_status || '').toLowerCase() === 'verified' ||
+      fssaiNumber,
+    );
+    const hasKyc = Boolean(
+      panNumber || customer.gstin || fssaiNumber || customer.is_profile_complete,
+    );
 
     return {
       profile: {
         customerId: customer.id,
-        fullName: customer.full_name,
-        mobileNumber: customer.mobile_number,
-        email: customer.email,
+        fullName: customer.display_name || customer.full_name,
+        mobileNumber: customer.billing_phone || customer.mobile_number,
+        email: customer.billing_email || customer.email,
         preferredLanguage: customer.preferred_language ?? 'en',
       },
 
       business: {
         companyName: customer.company_name,
+        tradeName: customer.trade_name ?? null,
+        pan: panNumber,
         isGstinVerified,
         gstin: customer.gstin,
         isFssaiVerified,
-        fssaiLicense: customer.fssai_license_number,
+        fssaiLicense: fssaiNumber,
+        addressLine1: customer.address_line1 ?? null,
+        addressLine2: customer.address_line2 ?? null,
+        city: customer.city ?? null,
+        state: customer.state ?? null,
+        pincode: customer.pincode ?? null,
+        isProfileComplete: Boolean(customer.is_profile_complete),
         verificationBadge:
           isGstinVerified && isFssaiVerified
             ? 'GSTIN & FSSAI VERIFIED'
-            : 'VERIFICATION PENDING',
+            : hasKyc
+              ? 'KYC VERIFIED'
+              : 'VERIFICATION PENDING',
       },
 
       credit:
