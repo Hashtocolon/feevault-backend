@@ -13,6 +13,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { createReadStream, ReadStream } from 'fs';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const PDFDocument = require('pdfkit');
 
 const ALLOWED_CATEGORIES = [
   'invoices',
@@ -210,6 +212,235 @@ export class DocumentsService {
   }
 
   // --------------------------------------------------
+  // AUTONOMOUS e-LR PDF GENERATION (pdfkit)
+  // --------------------------------------------------
+
+  private async fetchElrBookingData(bookingIdOrRef: string, customerId?: string) {
+    const pool = this.db.getPool();
+    const params: any[] = [bookingIdOrRef];
+    let customerFilter = '';
+    if (customerId) {
+      params.push(customerId);
+      customerFilter = `AND b.customer_id = $${params.length}`;
+    }
+
+    const res = await pool.query(
+      `
+      SELECT
+        b.id,
+        b.customer_id,
+        b.booking_ref,
+        b.lr_number,
+        b.status,
+        b.origin_city,
+        b.origin_address,
+        b.destination_city,
+        b.destination_address,
+        b.total_distance_km,
+        b.target_setpoint_c,
+        b.created_at,
+        cp.company_name,
+        cp.gstin,
+        u.full_name AS customer_name,
+        d.full_name AS driver_name,
+        v.registration_number AS vehicle_number,
+        vc.class_name AS vehicle_class_name
+      FROM bookings b
+      JOIN customer_profiles cp ON cp.id = b.customer_id
+      LEFT JOIN users u ON u.id = cp.user_id
+      LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+      LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
+      LEFT JOIN admin_vehicle_classes vc ON vc.id = v.vehicle_class
+      WHERE (b.id::text = $1 OR b.booking_ref = $1)
+        ${customerFilter}
+      LIMIT 1
+      `,
+      params,
+    );
+    return res.rows[0] || null;
+  }
+
+  private buildElrHash(row: any): string {
+    return crypto
+      .createHash('sha256')
+      .update(`${row.id}:${row.booking_ref}:${row.lr_number || ''}:${row.vehicle_number || ''}`)
+      .digest('hex')
+      .slice(0, 24)
+      .toUpperCase();
+  }
+
+  private async writeElrPdfToFile(row: any, targetPath: string): Promise<void> {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    const lrNum = row.lr_number || `LR-${row.booking_ref}`;
+    const hashSeal = this.buildElrHash(row);
+
+    await new Promise<void>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 48 });
+      const stream = fs.createWriteStream(targetPath);
+      stream.on('finish', resolve);
+      stream.on('error', reject);
+      doc.on('error', reject);
+      doc.pipe(stream);
+
+      // Header Banner
+      doc.rect(0, 0, doc.page.width, 92).fill('#2A0245');
+      doc
+        .fillColor('#FFD400')
+        .fontSize(20)
+        .font('Helvetica-Bold')
+        .text('ZOOPP COLDROUTE', 48, 28);
+      doc
+        .fillColor('#FFFFFF')
+        .fontSize(10)
+        .font('Helvetica')
+        .text('AUTONOMOUS GST-COMPLIANT ELECTRONIC LORRY RECEIPT (e-LR)', 48, 54);
+
+      doc.moveDown(2.2);
+
+      // LR & Booking Metadata
+      doc.fillColor('#0F172A').fontSize(12).font('Helvetica-Bold');
+      doc.text(`e-LR Number: ${lrNum}`, 48, 115);
+      doc
+        .fontSize(10)
+        .font('Helvetica')
+        .fillColor('#475569')
+        .text(`Booking Reference: ${row.booking_ref}`, 48, 134)
+        .text(
+          `Issued At: ${new Date(row.created_at || Date.now()).toLocaleString('en-IN')}`,
+          48,
+          149,
+        )
+        .text(`Status: ${String(row.status || 'assigned').toUpperCase()}`, 48, 164);
+
+      doc.moveTo(48, 188).lineTo(547, 188).strokeColor('#CBD5E1').stroke();
+
+      // Consignor & Carrier Details
+      doc.fillColor('#6F03A6').fontSize(11).font('Helvetica-Bold').text('CONSIGNOR DETAILS', 48, 204);
+      doc
+        .fillColor('#0F172A')
+        .fontSize(10)
+        .font('Helvetica')
+        .text(`Customer: ${row.company_name || row.customer_name || 'ColdRoute Customer'}`, 48, 222)
+        .text(`GSTIN: ${row.gstin || 'Registered Consignor'}`, 48, 238);
+
+      doc.fillColor('#6F03A6').fontSize(11).font('Helvetica-Bold').text('ASSIGNED CARRIER & DRIVER', 310, 204);
+      doc
+        .fillColor('#0F172A')
+        .fontSize(10)
+        .font('Helvetica')
+        .text(`Driver: ${row.driver_name || 'Assigned Driver'}`, 310, 222)
+        .text(`Vehicle No: ${row.vehicle_number || 'Assigned Reefer'}`, 310, 238)
+        .text(`Vehicle Class: ${row.vehicle_class_name || 'Cold Chain Reefer'}`, 310, 254);
+
+      doc.moveTo(48, 280).lineTo(547, 280).strokeColor('#CBD5E1').stroke();
+
+      // Route & Cold-Chain SLA
+      doc.fillColor('#6F03A6').fontSize(11).font('Helvetica-Bold').text('ROUTE & COLD-CHAIN SLA', 48, 296);
+      doc
+        .fillColor('#0F172A')
+        .fontSize(10)
+        .font('Helvetica')
+        .text(`Origin: ${row.origin_city || '-'}`, 48, 316)
+        .text(`${row.origin_address || ''}`, 48, 331, { width: 230 });
+
+      doc
+        .font('Helvetica')
+        .text(`Destination: ${row.destination_city || '-'}`, 310, 316)
+        .text(`${row.destination_address || ''}`, 310, 331, { width: 235 });
+
+      const distText =
+        row.total_distance_km != null ? `${Number(row.total_distance_km).toFixed(1)} km` : 'Calculated route';
+      const setpointText =
+        row.target_setpoint_c != null ? `${Number(row.target_setpoint_c)} °C` : 'Controlled';
+
+      doc
+        .text(`Total Route Distance: ${distText}`, 48, 378)
+        .text(`Target Chamber Setpoint: ${setpointText}`, 310, 378);
+
+      doc.moveTo(48, 404).lineTo(547, 404).strokeColor('#CBD5E1').stroke();
+
+      // IoT Seal & Footer
+      doc
+        .fillColor('#059669')
+        .fontSize(10)
+        .font('Helvetica-Bold')
+        .text('CRYPTOGRAPHIC TELEMATICS SEAL', 48, 422);
+      doc
+        .fillColor('#334155')
+        .fontSize(9.5)
+        .font('Helvetica')
+        .text(`SHA-256 Hash Seal: ${hashSeal}`, 48, 438)
+        .text(
+          'This electronic Lorry Receipt (e-LR) is system-generated by Zoopp ColdRoute and valid without physical signature.',
+          48,
+          456,
+          { width: 495 },
+        );
+
+      doc.end();
+    });
+  }
+
+  private async ensureElrPdfDocument(customerId: string, bookingIdOrRef: string): Promise<void> {
+    const pool = this.db.getPool();
+    const row = await this.fetchElrBookingData(bookingIdOrRef, customerId);
+    if (!row || ['draft', 'cancelled'].includes(String(row.status || '').toLowerCase())) {
+      return;
+    }
+
+    const existing = await pool.query(
+      `
+      SELECT id, file_url
+      FROM shipment_documents
+      WHERE booking_id = $1 AND category = 'lorry_receipts'
+      LIMIT 1
+      `,
+      [row.id],
+    );
+
+    const safeRef = String(row.booking_ref || row.id).replace(/[^A-Za-z0-9_-]/g, '');
+    const relativePath = `uploads/documents/elr-${safeRef}.pdf`;
+    const absolutePath = path.resolve(process.cwd(), relativePath);
+
+    if (existing.rows.length > 0) {
+      const existingPath = path.resolve(process.cwd(), existing.rows[0].file_url || relativePath);
+      if (!fs.existsSync(existingPath)) {
+        await this.writeElrPdfToFile(row, existingPath);
+      }
+      return;
+    }
+
+    await this.writeElrPdfToFile(row, absolutePath);
+    const lrNum = row.lr_number || `LR-${row.booking_ref}`;
+    const hashSeal = this.buildElrHash(row);
+
+    await pool.query(
+      `
+      INSERT INTO shipment_documents (
+        customer_id,
+        booking_id,
+        doc_name,
+        doc_type,
+        category,
+        file_format,
+        file_url,
+        telematics_hash,
+        is_customer_uploaded,
+        status
+      )
+      VALUES ($1, $2, $3, 'lorry_receipt', 'lorry_receipts', 'pdf', $4, $5, FALSE, 'ready')
+      `,
+      [
+        customerId,
+        row.id,
+        `Autonomous e-LR - ${lrNum}`,
+        relativePath,
+        hashSeal,
+      ],
+    );
+  }
+
+  // --------------------------------------------------
   // API 1: GET /documents
   // FETCH DOCUMENT LIST
   // --------------------------------------------------
@@ -252,6 +483,14 @@ export class DocumentsService {
       throw new BadRequestException('Invalid document category');
     }
 
+    if (shipmentId && (category === 'all' || category === 'lorry_receipts')) {
+      try {
+        await this.ensureElrPdfDocument(customerId, shipmentId);
+      } catch {
+        // Non-blocking: return normal document query results if booking not found
+      }
+    }
+
     const values: any[] = [customerId];
     const conditions: string[] = ['sd.customer_id = $1'];
 
@@ -262,7 +501,7 @@ export class DocumentsService {
 
     if (shipmentId) {
       values.push(shipmentId);
-      conditions.push(`b.booking_ref = $${values.length}`);
+      conditions.push(`(b.booking_ref = $${values.length} OR b.id::text = $${values.length})`);
     }
 
     if (search) {
@@ -628,7 +867,7 @@ export class DocumentsService {
 
     const result = await pool.query(
       `
-      SELECT file_url, doc_name, file_format
+      SELECT file_url, doc_name, file_format, doc_type, booking_id
       FROM shipment_documents
       WHERE id = $1
       LIMIT 1
@@ -663,7 +902,15 @@ export class DocumentsService {
     }
 
     if (!fs.existsSync(filePath)) {
-      throw new NotFoundException('Document file not found');
+      if (doc.doc_type === 'lorry_receipt' && doc.booking_id) {
+        const bookingRow = await this.fetchElrBookingData(String(doc.booking_id));
+        if (bookingRow) {
+          await this.writeElrPdfToFile(bookingRow, filePath);
+        }
+      }
+      if (!fs.existsSync(filePath)) {
+        throw new NotFoundException('Document file not found');
+      }
     }
 
     return {
