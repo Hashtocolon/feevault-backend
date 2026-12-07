@@ -172,6 +172,78 @@ export class CustomerSettingsService {
     };
   }
 
+  // API 1B: PATCH /customer/profile
+  async updateProfile(
+    userId: string,
+    payload: {
+      fullName?: string;
+      email?: string;
+      companyName?: string;
+      gstin?: string;
+      fssaiLicense?: string;
+      preferredLanguage?: string;
+    },
+  ) {
+    const customer = await this.getCustomer(userId);
+
+    const fullName = payload.fullName?.trim();
+    const email = payload.email?.trim();
+    const preferredLanguage = payload.preferredLanguage?.trim();
+    const companyName = payload.companyName?.trim();
+    const gstin = payload.gstin?.trim()?.toUpperCase();
+    const fssaiLicense = payload.fssaiLicense?.trim();
+
+    if (
+      fullName !== undefined ||
+      email !== undefined ||
+      preferredLanguage !== undefined
+    ) {
+      await this.db.query(
+        `
+        UPDATE users
+        SET
+          full_name = COALESCE($2, full_name),
+          email = COALESCE($3, email),
+          preferred_language = COALESCE($4, preferred_language),
+          updated_at = NOW()
+        WHERE id = $1
+        `,
+        [
+          userId,
+          fullName ?? null,
+          email ?? null,
+          preferredLanguage ?? null,
+        ],
+      );
+    }
+
+    if (
+      companyName !== undefined ||
+      gstin !== undefined ||
+      fssaiLicense !== undefined
+    ) {
+      await this.db.query(
+        `
+        UPDATE customer_profiles
+        SET
+          company_name = COALESCE($2, company_name),
+          gstin = COALESCE($3, gstin),
+          fssai_license_number = COALESCE($4, fssai_license_number),
+          updated_at = NOW()
+        WHERE id = $1
+        `,
+        [
+          customer.id,
+          companyName ?? null,
+          gstin ?? null,
+          fssaiLicense ?? null,
+        ],
+      );
+    }
+
+    return this.getAccount(userId);
+  }
+
   // API 2: PATCH /customer/preferences
   async updatePreferences(
     userId: string,

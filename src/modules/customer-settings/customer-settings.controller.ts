@@ -31,6 +31,23 @@ export class CustomerSettingsController {
     return this.settingsService.getAccount(userId);
   }
 
+  @Patch('customer/profile')
+  updateProfile(
+    @Req() req: any,
+    @Body()
+    body: {
+      fullName?: string;
+      email?: string;
+      companyName?: string;
+      gstin?: string;
+      fssaiLicense?: string;
+      preferredLanguage?: string;
+    },
+  ) {
+    const userId = req.user.userId || req.user.id;
+    return this.settingsService.updateProfile(userId, body || {});
+  }
+
   @Patch('customer/preferences')
   updatePreferences(
     @Req() req: any,
