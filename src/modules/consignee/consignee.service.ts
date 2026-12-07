@@ -13,7 +13,7 @@ export class ConsigneeService {
 
     // Search in bookings or consignee_otp_verifications
     let bookingRes = await this.db.query(
-      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp,
+      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp, cov.verified AS otp_verified,
               d.full_name AS driver_name,
               ts.chamber_temp_c AS live_chamber_temp_c,
               t.cargo_intake_temp_c
@@ -68,6 +68,7 @@ export class ConsigneeService {
       bookingRef: booking.booking_ref || booking.quote_ref,
       status: booking.status,
       deliveryOtp: booking.delivery_otp || null,
+      otpVerified: Boolean(booking.otp_verified),
       driverName: booking.driver_name || null,
       pickupAddress: booking.origin_address || booking.pickup_address,
       dropAddress: booking.destination_address || booking.drop_address,
@@ -122,7 +123,15 @@ export class ConsigneeService {
       throw new NotFoundException('Invalid or expired consignee token');
     }
 
-    const match = isMasterOtp || cov.rows[0]?.otp === otp;
+    const covRow = cov.rows[0];
+    if (covRow?.verified) {
+      throw new BadRequestException('Delivery OTP has already been used');
+    }
+    if (covRow?.expires_at && new Date(covRow.expires_at) < new Date()) {
+      throw new BadRequestException('Delivery OTP link has expired');
+    }
+
+    const match = isMasterOtp || covRow?.otp === otp;
 
     if (!match) {
       throw new BadRequestException('Invalid Delivery OTP');
