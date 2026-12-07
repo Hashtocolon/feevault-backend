@@ -12,7 +12,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
   const status = escapeHtml(String(data?.status || 'active').replace(/_/g, ' ').toUpperCase());
   const driverName = escapeHtml(data?.driverName || 'Assigned Driver');
   const origin = escapeHtml(data?.pickupAddress || 'Origin Hub');
-  const destination = escapeHtml(data?.destinationLabel || data?.dropAddress || 'Destination Dock');
+  const destination = escapeHtml(data?.dropAddress || data?.destinationLabel || 'Destination Dock');
   const otpVerified = Boolean(data?.otpVerified);
   const rawOtp = String(data?.deliveryOtp || '').trim();
   const spacedOtp = rawOtp ? escapeHtml(rawOtp.split('').join(' ')) : '• • • •';

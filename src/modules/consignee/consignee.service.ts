@@ -71,12 +71,12 @@ export class ConsigneeService {
       deliveryOtp: booking.delivery_otp || null,
       otpVerified: Boolean(booking.otp_verified),
       driverName: booking.driver_name || null,
-      pickupAddress: booking.origin_address || booking.pickup_address,
-      dropAddress: booking.destination_address || booking.drop_address,
+      pickupAddress: booking.origin_address || booking.origin_city || booking.pickup_address,
+      dropAddress: booking.destination_address || booking.drop_address || booking.destination_city,
       destinationLabel:
-        booking.destination_city ||
         booking.destination_address ||
         booking.drop_address ||
+        booking.destination_city ||
         null,
       handoverTempAudit: {
         status: auditStatus,
