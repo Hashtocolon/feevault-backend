@@ -616,8 +616,10 @@ export class DashboardService {
         lrNumber: row.lr_number,
         origin:
           row.origin_city || row.origin_address,
+        originAddress: row.origin_address || null,
         destination:
           row.destination_city || row.destination_address,
+        destinationAddress: row.destination_address || null,
         pickupDate: row.pickup_date,
         cargoDescription: row.cargo_description,
         tempBandLabel,
