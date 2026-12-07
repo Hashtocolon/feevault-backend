@@ -38,7 +38,7 @@ export class DispatchService {
     @Inject(forwardRef(() => PhonePeService))
     private readonly phonePeService: PhonePeService,
     private readonly tripChatGateway: TripChatGateway,
-  ) {}
+  ) { }
 
   // only the owner of the booking can read or change it
   private async own(bookingId: string, userId: string) {
@@ -1064,13 +1064,13 @@ export class DispatchService {
     const estimatedDurationMinutes =
       booking.pickup_window_start && booking.scheduled_delivery_eta
         ? Math.max(
-            0,
-            Math.round(
-              (new Date(booking.scheduled_delivery_eta).getTime() -
-                new Date(booking.pickup_window_start).getTime()) /
-                60000,
-            ),
-          ) || null
+          0,
+          Math.round(
+            (new Date(booking.scheduled_delivery_eta).getTime() -
+              new Date(booking.pickup_window_start).getTime()) /
+            60000,
+          ),
+        ) || null
         : null;
 
     return {
@@ -1638,22 +1638,22 @@ export class DispatchService {
     const dataCoveragePercent =
       rawReadings.length > 0
         ? Math.min(
-            100,
-            Number(
-              (
-                (rawReadings.length /
-                  Math.max(
-                    1,
-                    Math.ceil(
-                      (new Date(rawReadings[rawReadings.length - 1].timestamp).getTime() -
-                        new Date(rawReadings[0].timestamp).getTime()) /
-                        (5 * 60 * 1000),
-                    ) + 1,
-                  )) *
-                100
-              ).toFixed(2),
-            ),
-          )
+          100,
+          Number(
+            (
+              (rawReadings.length /
+                Math.max(
+                  1,
+                  Math.ceil(
+                    (new Date(rawReadings[rawReadings.length - 1].timestamp).getTime() -
+                      new Date(rawReadings[0].timestamp).getTime()) /
+                    (5 * 60 * 1000),
+                  ) + 1,
+                )) *
+              100
+            ).toFixed(2),
+          ),
+        )
         : 0;
 
     return {
@@ -1893,7 +1893,9 @@ t.handover_notes
           label: precoolingLabel,
           status: precoolingCompleted
             ? 'completed'
-            : 'pending',
+            : ['assigned', 'pre_cooling'].includes(String(row.status || ''))
+              ? 'active'
+              : 'pending',
           completedAt: precoolingCompleted
             ? toIso(
               row.precooling_verified_at ||
@@ -1923,7 +1925,9 @@ t.handover_notes
           label: checkpointLabel,
           status: checkpointCompleted
             ? 'completed'
-            : 'pending',
+            : isOnRoad
+              ? 'active'
+              : 'pending',
           completedAt: checkpointCompleted
             ? toIso(checkpoint.logged_at)
             : null,
