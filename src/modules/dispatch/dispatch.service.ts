@@ -1726,6 +1726,8 @@ export class DispatchService {
        b.id,
        b.booking_ref,
        b.status::text AS booking_status,
+       b.created_at,
+       b.updated_at,
        b.is_precooling_passed,
        b.precooling_verified_temp_c,
        b.precooling_verified_at,
@@ -1733,6 +1735,12 @@ export class DispatchService {
        b.digital_seal_number,
        b.scheduled_delivery_eta,
        b.destination_city,
+
+       cov.is_verified AS otp_verified,
+       cov.verified_at AS otp_verified_at,
+
+       ts.chamber_temp_c AS last_chamber_temp_c,
+       ts.recorded_at AS last_telemetry_at,
 
        t.id AS trip_id,
        t.precooling_chamber_temp_c,
@@ -1751,6 +1759,17 @@ t.handover_notes
      FROM bookings b
      INNER JOIN customer_profiles cp
        ON cp.id = b.customer_id
+
+     LEFT JOIN consignee_otp_verifications cov
+       ON cov.booking_id = b.id
+
+     LEFT JOIN LATERAL (
+       SELECT chamber_temp_c, recorded_at
+       FROM telematics_snapshots
+       WHERE booking_id = b.id
+       ORDER BY recorded_at DESC
+       LIMIT 1
+     ) ts ON TRUE
 
      LEFT JOIN LATERAL (
        SELECT *
@@ -1798,11 +1817,22 @@ t.handover_notes
     const toIso = (value: any): string | null =>
       value ? new Date(value).toISOString() : null;
 
+    const bStatus = String(row.booking_status || '').toLowerCase();
+    const isOnRoad = ['at_pickup', 'loading', 'in_transit', 'en_route', 'at_checkpoint', 'at_delivery'].includes(
+      bStatus,
+    );
+    const isDeliveredOrDone =
+      ['delivered', 'completed', 'disputed', 'delivery_rejected'].includes(bStatus) ||
+      row.handover_timestamp != null ||
+      row.otp_verified === true;
+
     // 1. Pre-cooling verification
     const precoolingCompleted =
       row.is_precooling_passed === true ||
       row.precooling_verified_at != null ||
-      row.precooling_time_target_reached != null;
+      row.precooling_time_target_reached != null ||
+      isOnRoad ||
+      isDeliveredOrDone;
 
     const precoolingTemp =
       row.precooling_verified_temp_c ??
@@ -1811,13 +1841,17 @@ t.handover_notes
     const precoolingLabel =
       precoolingTemp != null
         ? `Pre-Cooling Verified (${Number(precoolingTemp)}°C)`
-        : 'Pre-Cooling Verified';
+        : row.target_setpoint_c != null
+          ? `Pre-Cooling Verified (Target ${Number(row.target_setpoint_c)}°C)`
+          : 'Pre-Cooling Verified';
 
     // 2. Cargo loaded and sealed
     const cargoLoaded =
       row.loading_sequence_confirmed === true ||
       row.loading_door_close_timestamp != null ||
-      row.pickup_completed_timestamp != null;
+      row.pickup_completed_timestamp != null ||
+      ['in_transit', 'en_route', 'at_checkpoint', 'at_delivery'].includes(bStatus) ||
+      isDeliveredOrDone;
 
     const sealNumber =
       row.bolt_seal_number ||
@@ -1842,12 +1876,12 @@ t.handover_notes
     }
 
     // 3. Latest actual in-transit checkpoint
-    const checkpointCompleted = checkpoint != null;
+    const checkpointCompleted = checkpoint != null || isDeliveredOrDone;
 
     const checkpointName =
       checkpoint?.checkpoint_name ||
       checkpoint?.milestone_type ||
-      'Checkpoint recorded';
+      (isDeliveredOrDone ? 'Transit Completed' : 'Checkpoint recorded');
 
     const checkpointLabel =
       `In Transit · ${checkpointName}`;
@@ -1862,11 +1896,14 @@ t.handover_notes
 
     if (checkpoint?.notes) {
       checkpointDetailParts.push(checkpoint.notes);
+    } else if (isDeliveredOrDone && row.last_chamber_temp_c != null) {
+      checkpointDetailParts.push(
+        `Last recorded chamber: ${Number(row.last_chamber_temp_c)}°C`,
+      );
     }
 
     // 4. Delivery dock handover
-    const handoverCompleted =
-      row.handover_timestamp != null;
+    const handoverCompleted = isDeliveredOrDone;
 
     const etaLabel = row.scheduled_delivery_eta
       ? new Date(row.scheduled_delivery_eta)
@@ -1878,17 +1915,31 @@ t.handover_notes
         })
       : null;
 
-    const bStatus = String(row.booking_status || '').toLowerCase();
-    const isOnRoad = ['at_pickup', 'loading', 'in_transit', 'en_route', 'at_checkpoint', 'at_delivery'].includes(
-      bStatus,
-    );
     const handoverLabel =
       row.destination_city
         ? `${row.destination_city} Dock Handover${isOnRoad && etaLabel ? ` (ETA ${etaLabel})` : ''}`
         : 'Delivery Dock Handover';
 
+    const handoverDetail = handoverCompleted
+      ? row.handover_notes ||
+        (bStatus === 'disputed'
+          ? 'Issue / Claim reported by receiver'
+          : bStatus === 'delivery_rejected'
+            ? 'Delivery rejected at dock'
+            : row.otp_verified
+              ? 'Consignee 4-digit OTP verified'
+              : 'Delivered & signed off')
+      : 'Consignee 4-digit OTP required for sign off';
+
     return {
       milestones: [
+        {
+          id: 'booking_confirmed',
+          label: `Booking Confirmed (${row.booking_ref})`,
+          status: 'completed',
+          completedAt: toIso(row.created_at),
+          detail: row.target_setpoint_c != null ? `Setpoint ${Number(row.target_setpoint_c)}°C` : 'Reefer assigned',
+        },
         {
           id: 'pre_cooling_verified',
           label: precoolingLabel,
@@ -1900,26 +1951,32 @@ t.handover_notes
           completedAt: precoolingCompleted
             ? toIso(
               row.precooling_verified_at ||
-              row.precooling_time_target_reached,
+              row.precooling_time_target_reached ||
+              row.created_at,
             )
             : null,
-          detail: null,
+          detail: precoolingCompleted ? 'Chamber target achieved' : null,
         },
         {
           id: 'cargo_loaded_sealed',
           label: cargoLabel,
           status: cargoLoaded
             ? 'completed'
-            : 'pending',
+            : ['at_pickup', 'loading'].includes(bStatus)
+              ? 'active'
+              : 'pending',
           completedAt: cargoLoaded
             ? toIso(
               row.loading_door_close_timestamp ||
-              row.pickup_completed_timestamp,
+              row.pickup_completed_timestamp ||
+              row.created_at,
             )
             : null,
           detail: cargoDetailParts.length
             ? cargoDetailParts.join(' · ')
-            : null,
+            : cargoLoaded
+              ? 'Reefer door sealed'
+              : null,
         },
         {
           id: 'in_transit_checkpoint',
@@ -1930,7 +1987,12 @@ t.handover_notes
               ? 'active'
               : 'pending',
           completedAt: checkpointCompleted
-            ? toIso(checkpoint.logged_at)
+            ? toIso(
+              checkpoint?.logged_at ||
+              row.delivery_arrival_timestamp ||
+              row.last_telemetry_at ||
+              row.updated_at,
+            )
             : null,
           detail: checkpointDetailParts.length
             ? checkpointDetailParts.join(' · ')
@@ -1941,13 +2003,17 @@ t.handover_notes
           label: handoverLabel,
           status: handoverCompleted
             ? 'completed'
-            : 'pending',
+            : bStatus === 'at_delivery'
+              ? 'active'
+              : 'pending',
           completedAt: handoverCompleted
-            ? toIso(row.handover_timestamp)
+            ? toIso(
+              row.handover_timestamp ||
+              row.otp_verified_at ||
+              row.updated_at,
+            )
             : null,
-          detail: handoverCompleted
-            ? row.handover_notes || null
-            : 'Consignee 4-digit OTP required for sign off',
+          detail: handoverDetail,
         },
       ],
     };
