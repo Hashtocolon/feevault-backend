@@ -203,18 +203,18 @@ export class ConsigneeService {
     try {
       await this.db.query(
         `UPDATE bookings
-         SET status = $1, receiver_notes = $2, updated_at = NOW()
-         WHERE id = $3`,
-        [finalStatus, note || null, bookingId],
+         SET status = $1, updated_at = NOW()
+         WHERE id = $2`,
+        [finalStatus, bookingId],
       );
     } catch (e) {
       // Fallback update on booking_quotes
       try {
         await this.db.query(
           `UPDATE booking_quotes
-           SET status = $1, receiver_notes = $2, updated_at = NOW()
-           WHERE id = $3`,
-          [finalStatus.toUpperCase(), note || null, bookingId],
+           SET status = $1, updated_at = NOW()
+           WHERE id = $2`,
+          [finalStatus.toUpperCase(), bookingId],
         );
       } catch (err) {}
     }
