@@ -8,9 +8,34 @@ function escapeHtml(val: unknown): string {
 }
 
 export function renderConsigneePortalHtml(data: any, token: string): string {
-  const initialJson = JSON.stringify(data || {}).replace(/</g, '\\u003c');
-  const safeToken = JSON.stringify(token || '').replace(/</g, '\\u003c');
   const bookingRef = escapeHtml(data?.bookingRef || 'COLDROUTE');
+  const status = escapeHtml(String(data?.status || 'active').replace(/_/g, ' ').toUpperCase());
+  const driverName = escapeHtml(data?.driverName || 'Assigned Driver');
+  const origin = escapeHtml(data?.pickupAddress || 'Origin Hub');
+  const destination = escapeHtml(data?.destinationLabel || data?.dropAddress || 'Destination Dock');
+  const otpVerified = Boolean(data?.otpVerified);
+
+  const audit = data?.handoverTempAudit || {};
+  const probeTemp =
+    audit.probeTempC != null
+      ? `${Number(audit.probeTempC) > 0 ? '+' : ''}${Number(audit.probeTempC).toFixed(1)}°C`
+      : 'Pending IoT';
+  const chamberTemp =
+    audit.chamberTempC != null
+      ? `${Number(audit.chamberTempC) > 0 ? '+' : ''}${Number(audit.chamberTempC).toFixed(1)}°C`
+      : 'Pending IoT';
+  const slaText =
+    audit.slaMinC != null && audit.slaMaxC != null
+      ? `${audit.slaMinC}°C to ${audit.slaMaxC}°C`
+      : 'Controlled Cold-Chain SLA';
+  const auditStatus =
+    audit.status === 'in_spec'
+      ? { label: 'IN SPEC ✓', bg: '#D1FAE5', color: '#059669' }
+      : audit.status === 'excursion'
+        ? { label: 'EXCURSION !', bg: '#FEE2E2', color: '#DC2626' }
+        : { label: 'PENDING IOT', bg: '#E0F2FE', color: '#0284C7' };
+
+  const safeToken = JSON.stringify(token || '').replace(/</g, '\\u003c');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -18,8 +43,6 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Zoopp ColdRoute · Consignee e-POD (${bookingRef})</title>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -109,179 +132,160 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
   </style>
 </head>
 <body>
-  <div id="root"></div>
+  <div class="topbar">
+    <div class="brand-row">
+      <span class="brand">ZOOPP COLDROUTE · e-POD</span>
+      <span class="status-pill">${status}</span>
+    </div>
+    <div class="title">Consignee Handover Portal</div>
+    <div class="sub">Booking Ref: <strong>${bookingRef}</strong></div>
+  </div>
+
+  <div class="container">
+    <div class="card">
+      <div class="card-kicker">Trip &amp; Carrier Details</div>
+      <div class="route-row">
+        <div class="route-node">
+          <div class="dot-origin"></div>
+          <div>
+            <div class="node-label">Pickup Origin</div>
+            <div class="node-val">${origin}</div>
+          </div>
+        </div>
+        <div class="route-node">
+          <div class="dot-dest"></div>
+          <div>
+            <div class="node-label">Delivery Dock</div>
+            <div class="node-val">${destination}</div>
+          </div>
+        </div>
+      </div>
+      <div class="driver-strip">
+        <span>Assigned Driver</span>
+        <strong>${driverName}</strong>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-kicker">
+        <span>Handover Temperature Audit</span>
+        <span style="background:${auditStatus.bg};color:${auditStatus.color};padding:3px 9px;border-radius:999px;font-size:10px;">
+          ${auditStatus.label}
+        </span>
+      </div>
+      <div class="temp-grid">
+        <div class="temp-box">
+          <div class="temp-box-label">CHAMBER SENSOR</div>
+          <div class="temp-box-val">${chamberTemp}</div>
+        </div>
+        <div class="temp-box">
+          <div class="temp-box-label">HANDOVER PROBE</div>
+          <div class="temp-box-val">${probeTemp}</div>
+        </div>
+      </div>
+      <div class="sla-line">Required SLA Range: <strong>${slaText}</strong></div>
+    </div>
+
+    <div class="card">
+      <div class="card-kicker">Step 1 · Verify 4-Digit Delivery OTP</div>
+      <div id="otpSection">
+        ${
+          otpVerified
+            ? `<div class="verified-banner">Delivery OTP Verified ✓</div>`
+            : `<p style="font-size:12px;color:#64748B;">Enter the 4-digit delivery OTP to unlock e-POD handover.</p>
+               <div class="otp-input-row">
+                 <input id="otpInput" class="otp-input" type="text" inputmode="numeric" maxlength="6" placeholder="••••" />
+                 <button id="verifyBtn" type="button" class="btn-primary">Verify OTP</button>
+               </div>
+               <div id="otpMsg" class="msg"></div>`
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-kicker">Step 2 · Receiver Delivery Outcome</div>
+      <div class="outcome-grid">
+        <button type="button" class="outcome-btn selected" data-val="full_acceptance">Full Acceptance</button>
+        <button type="button" class="outcome-btn" data-val="partial_acceptance">Partial Acceptance</button>
+        <button type="button" class="outcome-btn" data-val="excursion_claim">Excursion Claim</button>
+        <button type="button" class="outcome-btn" data-val="full_rejection">Full Rejection</button>
+      </div>
+      <input id="receiverNotes" class="notes-input" type="text" placeholder="Optional dock notes / carton remarks..." />
+      <button id="submitOutcomeBtn" type="button" class="submit-full">Confirm &amp; Sign e-POD</button>
+      <div id="outcomeMsg" class="msg"></div>
+    </div>
+  </div>
+
   <script>
     (function () {
-      var e = React.createElement;
-      var INITIAL_DATA = ${initialJson};
       var TOKEN = ${safeToken};
+      var selectedOutcome = 'full_acceptance';
 
-      function fmtTemp(v) {
-        if (v === null || v === undefined) return 'Pending IoT';
-        var n = Number(v);
-        return (n > 0 ? '+' : '') + n.toFixed(1) + '°C';
-      }
+      document.querySelectorAll('.outcome-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.outcome-btn').forEach(function (b) { b.classList.remove('selected'); });
+          btn.classList.add('selected');
+          selectedOutcome = btn.getAttribute('data-val') || 'full_acceptance';
+        });
+      });
 
-      function ConsigneePortalApp() {
-        var _useState = React.useState(INITIAL_DATA), portal = _useState[0];
-        var _otp = React.useState(''), otp = _otp[0], setOtp = _otp[1];
-        var _verified = React.useState(Boolean(portal && portal.otpVerified)), verified = _verified[0], setVerified = _verified[1];
-        var _otpMsg = React.useState(null), otpMsg = _otpMsg[0], setOtpMsg = _otpMsg[1];
-        var _verifying = React.useState(false), verifying = _verifying[0], setVerifying = _verifying[1];
-        var _outcome = React.useState('full_acceptance'), outcome = _outcome[0], setOutcome = _outcome[1];
-        var _note = React.useState(''), note = _note[0], setNote = _note[1];
-        var _outMsg = React.useState(null), outMsg = _outMsg[0], setOutMsg = _outMsg[1];
-        var _submitting = React.useState(false), submitting = _submitting[0], setSubmitting = _submitting[1];
-
-        var audit = (portal && portal.handoverTempAudit) || {};
-        var auditStyle = audit.status === 'in_spec'
-          ? { label: 'IN SPEC ✓', bg: '#D1FAE5', color: '#059669' }
-          : audit.status === 'excursion'
-            ? { label: 'EXCURSION !', bg: '#FEE2E2', color: '#DC2626' }
-            : { label: 'PENDING IOT', bg: '#E0F2FE', color: '#0284C7' };
-        var slaText = (audit.slaMinC != null && audit.slaMaxC != null)
-          ? audit.slaMinC + '°C to ' + audit.slaMaxC + '°C'
-          : 'Controlled Cold-Chain SLA';
-
-        async function handleVerifyOtp() {
-          if (!otp.trim()) {
-            setOtpMsg({ ok: false, text: 'Please enter the 4-digit Delivery OTP.' });
+      var verifyBtn = document.getElementById('verifyBtn');
+      if (verifyBtn) {
+        verifyBtn.addEventListener('click', async function () {
+          var otp = (document.getElementById('otpInput').value || '').trim();
+          var msg = document.getElementById('otpMsg');
+          if (!otp) {
+            msg.style.color = '#DC2626';
+            msg.textContent = 'Please enter the 4-digit Delivery OTP.';
             return;
           }
-          setVerifying(true);
-          setOtpMsg(null);
+          verifyBtn.disabled = true;
+          msg.style.color = '#64748B';
+          msg.textContent = 'Verifying OTP...';
           try {
             var res = await fetch('/api/v1/consignee/portal/verify-otp?token=' + encodeURIComponent(TOKEN), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: TOKEN, otp: otp.trim() })
+              body: JSON.stringify({ token: TOKEN, otp: otp })
             });
             var json = await res.json();
             if (!res.ok) throw new Error(json.message || 'Invalid Delivery OTP');
-            setVerified(true);
+            document.getElementById('otpSection').innerHTML =
+              '<div class="verified-banner">Delivery OTP Verified ✓</div>';
           } catch (err) {
-            setOtpMsg({ ok: false, text: err.message || 'Verification failed' });
-          } finally {
-            setVerifying(false);
+            msg.style.color = '#DC2626';
+            msg.textContent = err.message || 'Verification failed';
+            verifyBtn.disabled = false;
           }
-        }
+        });
+      }
 
-        async function handleSubmitOutcome() {
-          setSubmitting(true);
-          setOutMsg(null);
+      var submitBtn = document.getElementById('submitOutcomeBtn');
+      if (submitBtn) {
+        submitBtn.addEventListener('click', async function () {
+          var msg = document.getElementById('outcomeMsg');
+          var note = (document.getElementById('receiverNotes').value || '').trim();
+          submitBtn.disabled = true;
+          msg.style.color = '#64748B';
+          msg.textContent = 'Submitting e-POD outcome...';
           try {
             var res = await fetch('/api/v1/consignee/portal/outcome?token=' + encodeURIComponent(TOKEN), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: TOKEN, outcome: outcome, note: note.trim() })
+              body: JSON.stringify({ token: TOKEN, outcome: selectedOutcome, note: note })
             });
             var json = await res.json();
-            if (!res.ok) throw new Error(json.message || 'Could not submit e-POD outcome');
-            setOutMsg({ ok: true, text: 'e-POD Handover Recorded Successfully ✓' });
+            if (!res.ok) throw new Error(json.message || 'Could not submit outcome');
+            msg.style.color = '#059669';
+            msg.textContent = 'e-POD Handover Recorded Successfully ✓';
           } catch (err) {
-            setOutMsg({ ok: false, text: err.message || 'Please verify Delivery OTP first.' });
+            msg.style.color = '#DC2626';
+            msg.textContent = err.message || 'Please verify Delivery OTP first.';
           } finally {
-            setSubmitting(false);
+            submitBtn.disabled = false;
           }
-        }
-
-        var outcomes = [
-          { code: 'full_acceptance', label: 'Full Acceptance' },
-          { code: 'partial_acceptance', label: 'Partial Acceptance' },
-          { code: 'excursion_claim', label: 'Excursion Claim' },
-          { code: 'full_rejection', label: 'Full Rejection' }
-        ];
-
-        return e('div', null,
-          e('div', { className: 'topbar' },
-            e('div', { className: 'brand-row' },
-              e('span', { className: 'brand' }, 'ZOOPP COLDROUTE · e-POD'),
-              e('span', { className: 'status-pill' }, String((portal && portal.status) || 'active').replace(/_/g, ' ').toUpperCase())
-            ),
-            e('div', { className: 'title' }, 'Consignee Handover Portal'),
-            e('div', { className: 'sub' }, 'Booking Ref: ', e('strong', null, (portal && portal.bookingRef) || 'COLDROUTE'))
-          ),
-          e('div', { className: 'container' },
-            e('div', { className: 'card' },
-              e('div', { className: 'card-kicker' }, 'Trip & Carrier Details'),
-              e('div', { className: 'route-row' },
-                e('div', { className: 'route-node' },
-                  e('div', { className: 'dot-origin' }),
-                  e('div', null,
-                    e('div', { className: 'node-label' }, 'Pickup Origin'),
-                    e('div', { className: 'node-val' }, (portal && portal.pickupAddress) || 'Origin Hub')
-                  )
-                ),
-                e('div', { className: 'route-node' },
-                  e('div', { className: 'dot-dest' }),
-                  e('div', null,
-                    e('div', { className: 'node-label' }, 'Delivery Dock'),
-                    e('div', { className: 'node-val' }, (portal && (portal.destinationLabel || portal.dropAddress)) || 'Destination Dock')
-                  )
-                )
-              ),
-              e('div', { className: 'driver-strip' },
-                e('span', null, 'Assigned Driver'),
-                e('strong', null, (portal && portal.driverName) || 'Assigned Driver')
-              )
-            ),
-            e('div', { className: 'card' },
-              e('div', { className: 'card-kicker' },
-                e('span', null, 'Handover Temperature Audit'),
-                e('span', { style: { background: auditStyle.bg, color: auditStyle.color, padding: '3px 9px', borderRadius: 999, fontSize: 10 } }, auditStyle.label)
-              ),
-              e('div', { className: 'temp-grid' },
-                e('div', { className: 'temp-box' },
-                  e('div', { className: 'temp-box-label' }, 'CHAMBER SENSOR'),
-                  e('div', { className: 'temp-box-val' }, fmtTemp(audit.chamberTempC))
-                ),
-                e('div', { className: 'temp-box' },
-                  e('div', { className: 'temp-box-label' }, 'HANDOVER PROBE'),
-                  e('div', { className: 'temp-box-val' }, fmtTemp(audit.probeTempC))
-                )
-              ),
-              e('div', { className: 'sla-line' }, 'Required SLA Range: ', e('strong', null, slaText))
-            ),
-            e('div', { className: 'card' },
-              e('div', { className: 'card-kicker' }, 'Step 1 · Verify 4-Digit Delivery OTP'),
-              verified
-                ? e('div', { className: 'verified-banner' }, 'Delivery OTP Verified ✓')
-                : e('div', null,
-                    e('p', { style: { fontSize: 12, color: '#64748B' } }, 'Enter the 4-digit delivery OTP to unlock e-POD handover.'),
-                    e('div', { className: 'otp-input-row' },
-                      e('input', {
-                        className: 'otp-input', type: 'text', inputMode: 'numeric', maxLength: 6,
-                        placeholder: '••••', value: otp, onChange: function (ev) { setOtp(ev.target.value); }
-                      }),
-                      e('button', { className: 'btn-primary', disabled: verifying, onClick: handleVerifyOtp }, verifying ? 'Verifying...' : 'Verify OTP')
-                    ),
-                    otpMsg ? e('div', { className: 'msg', style: { color: otpMsg.ok ? '#059669' : '#DC2626' } }, otpMsg.text) : null
-                  )
-            ),
-            e('div', { className: 'card' },
-              e('div', { className: 'card-kicker' }, 'Step 2 · Receiver Delivery Outcome'),
-              e('div', { className: 'outcome-grid' },
-                outcomes.map(function (o) {
-                  return e('button', {
-                    key: o.code,
-                    className: 'outcome-btn' + (outcome === o.code ? ' selected' : ''),
-                    onClick: function () { setOutcome(o.code); }
-                  }, o.label);
-                })
-              ),
-              e('input', {
-                className: 'notes-input', type: 'text',
-                placeholder: 'Optional dock notes / carton remarks...',
-                value: note, onChange: function (ev) { setNote(ev.target.value); }
-              }),
-              e('button', { className: 'submit-full', disabled: submitting, onClick: handleSubmitOutcome }, submitting ? 'Submitting...' : 'Confirm & Sign e-POD'),
-              outMsg ? e('div', { className: 'msg', style: { color: outMsg.ok ? '#059669' : '#DC2626' } }, outMsg.text) : null
-            )
-          )
-        );
+        });
       }
-
-      ReactDOM.createRoot(document.getElementById('root')).render(e(ConsigneePortalApp));
     })();
   </script>
 </body>

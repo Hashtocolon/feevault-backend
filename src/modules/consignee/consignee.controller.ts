@@ -37,9 +37,11 @@ export class ConsigneeController {
 
     try {
       const data = await this.consigneeService.getConsigneePortal(token);
+      res.removeHeader('Content-Security-Policy');
       res.type('text/html; charset=utf-8');
       return renderConsigneePortalHtml(data, token);
     } catch (err: any) {
+      res.removeHeader('Content-Security-Policy');
       res.status(err?.status || 400).type('text/html; charset=utf-8');
       return renderConsigneeErrorHtml(err?.message || 'Invalid or expired consignee portal link.');
     }
