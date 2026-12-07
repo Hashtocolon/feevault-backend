@@ -25,7 +25,7 @@ export class ShareLinkService {
 
     const mobile = body?.consigneeMobile?.trim();
 
-    if (!mobile || !/^\+[1-9]\d{7,14}$/.test(mobile)) {
+    if (mobile && !/^\+[1-9]\d{7,14}$/.test(mobile)) {
       throw new BadRequestException(
         'A valid international consignee mobile number is required',
       );
@@ -61,8 +61,14 @@ export class ShareLinkService {
 
     const booking = bookingResult.rows[0];
 
-    // Generate secure token
-    const shareToken = crypto.randomBytes(24).toString('hex');
+    // Generate secure token & 4-digit Delivery OTP (reuse existing OTP if already generated)
+    const existingRes = await this.db.query(
+      `SELECT share_token, otp FROM consignee_otp_verifications WHERE booking_id = $1 LIMIT 1`,
+      [booking.id],
+    );
+    const shareToken = existingRes.rows[0]?.share_token || crypto.randomBytes(24).toString('hex');
+    const deliveryOtp =
+      existingRes.rows[0]?.otp || String(Math.floor(1000 + Math.random() * 9000));
 
     // Link expires after 72 hours
     const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
@@ -82,18 +88,19 @@ export class ShareLinkService {
       throw new NotFoundException('Unable to save consignee share token');
     }
 
-    // Also save token for existing Consignee OTP functionality
+    // Also save token & 4-digit OTP for Consignee OTP functionality
     try {
       await this.db.query(
         `INSERT INTO consignee_otp_verifications
-          (booking_id, share_token, expires_at, created_at)
-         VALUES ($1, $2, $3, NOW())
+          (booking_id, share_token, otp, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, NOW())
          ON CONFLICT (booking_id)
          DO UPDATE SET
            share_token = EXCLUDED.share_token,
+           otp = COALESCE(consignee_otp_verifications.otp, EXCLUDED.otp),
            expires_at = EXCLUDED.expires_at,
            updated_at = NOW()`,
-        [booking.id, shareToken, expiresAt],
+        [booking.id, shareToken, deliveryOtp, expiresAt],
       );
     } catch (err: any) {
       console.warn(
@@ -109,8 +116,6 @@ export class ShareLinkService {
     const shareUrl =
       `${baseUrl}/api/v1/consignee/portal?token=${shareToken}`;
 
-    // Temporary: use the working portal URL until a short-link
-    // redirect and token-mapping mechanism is implemented.
     const shortUrl = null;
 
     return {
@@ -118,6 +123,7 @@ export class ShareLinkService {
       bookingId: booking.id,
       bookingRef: booking.booking_ref,
       shareToken,
+      deliveryOtp,
       shareUrl,
       shortUrl,
       expiresAt: expiresAt.toISOString(),

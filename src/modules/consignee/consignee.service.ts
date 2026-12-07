@@ -13,9 +13,19 @@ export class ConsigneeService {
 
     // Search in bookings or consignee_otp_verifications
     let bookingRes = await this.db.query(
-      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp
+      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp,
+              d.full_name AS driver_name,
+              ts.chamber_temp_c AS live_chamber_temp_c,
+              t.cargo_intake_temp_c
        FROM bookings b
        LEFT JOIN consignee_otp_verifications cov ON cov.booking_id = b.id
+       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+       LEFT JOIN LATERAL (
+         SELECT chamber_temp_c FROM telematics_snapshots WHERE booking_id = b.id ORDER BY recorded_at DESC LIMIT 1
+       ) ts ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT cargo_intake_temp_c FROM trips WHERE booking_id = b.id ORDER BY created_at DESC LIMIT 1
+       ) t ON TRUE
        WHERE b.share_token = $1 OR cov.share_token = $1
        LIMIT 1`,
       [token],
@@ -37,21 +47,41 @@ export class ConsigneeService {
     }
 
     const booking = bookingRes.rows[0];
+    const chamberC =
+      booking.live_chamber_temp_c != null ? Number(booking.live_chamber_temp_c) : null;
+    const probeC =
+      booking.cargo_intake_temp_c != null ? Number(booking.cargo_intake_temp_c) : chamberC;
+    const slaMinC =
+      booking.sla_min_temp_c != null ? Number(booking.sla_min_temp_c) : null;
+    const slaMaxC =
+      booking.sla_max_temp_c != null ? Number(booking.sla_max_temp_c) : null;
+    const auditStatus =
+      chamberC == null || slaMinC == null || slaMaxC == null
+        ? 'pending_iot'
+        : chamberC >= slaMinC && chamberC <= slaMaxC
+          ? 'in_spec'
+          : 'excursion';
 
     return {
       portalStatus: 'active',
       bookingId: booking.id,
       bookingRef: booking.booking_ref || booking.quote_ref,
       status: booking.status,
-      pickupAddress: booking.pickup_address,
+      deliveryOtp: booking.delivery_otp || null,
+      driverName: booking.driver_name || null,
+      pickupAddress: booking.origin_address || booking.pickup_address,
       dropAddress: booking.destination_address || booking.drop_address,
-      destinationLabel: booking.destination_gate_dock || booking.drop_address,
+      destinationLabel:
+        booking.destination_city ||
+        booking.destination_address ||
+        booking.drop_address ||
+        null,
       handoverTempAudit: {
-        status: 'in_spec',
-        probeTempC: 4.0,
-        chamberTempC: 3.8,
-        slaMinC: 2.0,
-        slaMaxC: 8.0,
+        status: auditStatus,
+        probeTempC: probeC,
+        chamberTempC: chamberC,
+        slaMinC,
+        slaMaxC,
       },
       outcomeOptions: [
         { code: 'full_acceptance', label: 'Full Acceptance' },
