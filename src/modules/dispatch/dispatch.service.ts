@@ -1878,8 +1878,9 @@ t.handover_notes
         })
       : null;
 
+    const bStatus = String(row.booking_status || '').toLowerCase();
     const isOnRoad = ['at_pickup', 'loading', 'in_transit', 'en_route', 'at_checkpoint', 'at_delivery'].includes(
-      String(row.status || ''),
+      bStatus,
     );
     const handoverLabel =
       row.destination_city
@@ -1893,7 +1894,7 @@ t.handover_notes
           label: precoolingLabel,
           status: precoolingCompleted
             ? 'completed'
-            : ['assigned', 'pre_cooling'].includes(String(row.status || ''))
+            : ['assigned', 'driver_assigned', 'confirmed', 'pre_cooling'].includes(bStatus)
               ? 'active'
               : 'pending',
           completedAt: precoolingCompleted
