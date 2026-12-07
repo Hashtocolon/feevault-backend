@@ -101,24 +101,6 @@ export class BookingsController {
     };
   }
 
-  // PUBLIC CONSIGNEE PORTAL (NO AUTH REQUIRED)
-  @Get('consignee/portal')
-  async getConsigneePortal(@Query('token') token: string) {
-    const data = await this.bookingsService.getConsigneePortal(token);
-    return data;
-  }
-
-  @Post('consignee/portal/verify-otp')
-  @HttpCode(HttpStatus.OK)
-  async verifyConsigneeOtp(
-    @Query('token') token: string,
-    @Body('otp') otp: string,
-  ) {
-    const data = await this.bookingsService.verifyConsigneeOtp(token, otp);
-    return {
-      success: true,
-      ...data,
-    };
-  }
+  // Consignee portal endpoints are handled by ConsigneeController (/consignee/portal*)
 }
 
