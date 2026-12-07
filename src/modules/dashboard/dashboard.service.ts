@@ -417,6 +417,13 @@ export class DashboardService {
          f.sla_min_temp_c,
          f.sla_max_temp_c,
          f.target_setpoint_c,
+         f.digital_seal_number,
+         f.is_seal_locked,
+         d.full_name AS driver_name,
+         d.hygiene_grade::text AS driver_hygiene_grade,
+         v.registration_number AS vehicle_number,
+         COALESCE(vc.class_name, f.vehicle_class::text) AS vehicle_class_name,
+         ts.recorded_at AS live_temp_at,
 
          COALESCE(
            q.cargo_description,
@@ -433,8 +440,10 @@ export class DashboardService {
          ) AS precooling_status,
 
          COALESCE(
+           ts.chamber_temp_c,
            temperature.manual_temp_c,
-           t.precooling_chamber_temp_c
+           t.precooling_chamber_temp_c,
+           f.target_setpoint_c
          ) AS current_temp_c,
 
          latest_claim.id AS claim_id,
@@ -469,6 +478,18 @@ export class DashboardService {
          ORDER BY t.created_at DESC
          LIMIT 1
        ) t ON TRUE
+
+       LEFT JOIN drivers d ON d.id = f.assigned_driver_id
+       LEFT JOIN vehicles v ON v.id = f.assigned_vehicle_id
+       LEFT JOIN admin_vehicle_classes vc ON vc.id = v.vehicle_class
+
+       LEFT JOIN LATERAL (
+         SELECT chamber_temp_c, recorded_at
+         FROM telematics_snapshots
+         WHERE booking_id = f.id
+         ORDER BY recorded_at DESC
+         LIMIT 1
+       ) ts ON TRUE
 
        LEFT JOIN LATERAL (
          SELECT
@@ -610,6 +631,13 @@ export class DashboardService {
             ? ['track_live']
             : ['details'];
 
+      const freshnessSec = row.live_temp_at
+        ? Math.max(0, Math.round((Date.now() - new Date(row.live_temp_at).getTime()) / 1000))
+        : 0;
+      const gradeRaw = row.driver_hygiene_grade
+        ? String(row.driver_hygiene_grade).replace(/^grade_/i, '').toUpperCase()
+        : null;
+
       return {
         shipmentId: row.id,
         bookingRef: row.booking_ref,
@@ -630,6 +658,20 @@ export class DashboardService {
         paymentStatus: row.payment_status ?? '',
         refundStatus: row.refund_status ?? '',
         isPreCoolingActive,
+        telematics: {
+          dataFreshnessSeconds: freshnessSec,
+          isDualSyncActive: Boolean(row.live_temp_at),
+          digitalSealNumber: row.digital_seal_number || null,
+          isSealLocked: Boolean(row.is_seal_locked),
+        },
+        driver: row.driver_name
+          ? {
+              name: row.driver_name,
+              vehicleNumber: row.vehicle_number || null,
+              vehicleClass: row.vehicle_class_name || null,
+              hygieneGrade: gradeRaw,
+            }
+          : null,
         claim,
         actions,
       };
