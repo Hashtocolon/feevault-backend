@@ -1,6 +1,20 @@
-import { Controller, Get, Post, Query, Body, Headers, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Query,
+  Body,
+  Headers,
+  Req,
+  Res,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Request, Response } from 'express';
 import { ConsigneeService } from './consignee.service';
+import { renderConsigneePortalHtml, renderConsigneeErrorHtml } from './consignee-portal.html';
 
 @Controller('consignee')
 export class ConsigneeController {
@@ -9,9 +23,26 @@ export class ConsigneeController {
   @Get('portal')
   async getConsigneePortal(
     @Query('token') queryToken: string,
-    @Headers('x-share-token') headerToken?: string,
+    @Headers('x-share-token') headerToken: string | undefined,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.consigneeService.getConsigneePortal(queryToken || headerToken);
+    const token = queryToken || headerToken || '';
+    const accept = String(req.headers.accept || '');
+    const wantsHtml = accept.includes('text/html') && !req.headers['x-requested-with'];
+
+    if (!wantsHtml) {
+      return this.consigneeService.getConsigneePortal(token);
+    }
+
+    try {
+      const data = await this.consigneeService.getConsigneePortal(token);
+      res.type('text/html; charset=utf-8');
+      return renderConsigneePortalHtml(data, token);
+    } catch (err: any) {
+      res.status(err?.status || 400).type('text/html; charset=utf-8');
+      return renderConsigneeErrorHtml(err?.message || 'Invalid or expired consignee portal link.');
+    }
   }
 
   @Post('portal/verify-otp')
