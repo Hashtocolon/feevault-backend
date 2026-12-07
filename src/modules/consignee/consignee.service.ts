@@ -13,7 +13,8 @@ export class ConsigneeService {
 
     // Search in bookings or consignee_otp_verifications
     let bookingRes = await this.db.query(
-      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp, cov.verified AS otp_verified,
+      `SELECT b.*, cov.share_token, cov.expires_at, cov.otp AS delivery_otp,
+              COALESCE(cov.is_verified, cov.verified_at IS NOT NULL) AS otp_verified,
               d.full_name AS driver_name,
               ts.chamber_temp_c AS live_chamber_temp_c,
               t.cargo_intake_temp_c
@@ -124,7 +125,7 @@ export class ConsigneeService {
     }
 
     const covRow = cov.rows[0];
-    if (covRow?.verified) {
+    if (covRow?.is_verified || covRow?.verified_at) {
       throw new BadRequestException('Delivery OTP has already been used');
     }
     if (covRow?.expires_at && new Date(covRow.expires_at) < new Date()) {
@@ -138,7 +139,7 @@ export class ConsigneeService {
     }
 
     await this.db.query(
-      `UPDATE consignee_otp_verifications SET verified = true, verified_at = NOW() WHERE share_token = $1`,
+      `UPDATE consignee_otp_verifications SET is_verified = true, verified_at = NOW() WHERE share_token = $1`,
       [token],
     );
 
