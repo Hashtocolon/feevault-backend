@@ -14,6 +14,8 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
   const origin = escapeHtml(data?.pickupAddress || 'Origin Hub');
   const destination = escapeHtml(data?.destinationLabel || data?.dropAddress || 'Destination Dock');
   const otpVerified = Boolean(data?.otpVerified);
+  const rawOtp = String(data?.deliveryOtp || '').trim();
+  const spacedOtp = rawOtp ? escapeHtml(rawOtp.split('').join(' ')) : '• • • •';
 
   const audit = data?.handoverTempAudit || {};
   const probeTemp =
@@ -77,6 +79,39 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
       font-size: 10.5px; font-weight: 800; letter-spacing: 0.7px; color: #64748B;
       text-transform: uppercase; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;
     }
+    .otp-hero {
+      text-align: center;
+      border: 2px solid #6F03A6;
+      background: linear-gradient(180deg, #FAF5FF 0%, #FFFFFF 100%);
+    }
+    .otp-hint {
+      font-size: 12.5px;
+      color: #475569;
+      line-height: 1.45;
+      margin-bottom: 12px;
+    }
+    .otp-box {
+      display: inline-block;
+      background: #2A0245;
+      color: #FFD400;
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: 8px;
+      padding: 14px 26px;
+      border-radius: 16px;
+      box-shadow: 0 6px 18px rgba(42, 2, 69, 0.22);
+      margin-bottom: 10px;
+    }
+    .otp-dock {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #6F03A6;
+    }
+    .verified-banner {
+      background: #ECFDF5; border: 1px solid #A7F3D0; color: #059669;
+      padding: 12px 14px; border-radius: 14px; font-size: 13px; font-weight: 800; text-align: center;
+      margin-top: 8px;
+    }
     .route-row { display: flex; flex-direction: column; gap: 10px; }
     .route-node { display: flex; gap: 10px; align-items: flex-start; }
     .dot-origin {
@@ -99,21 +134,6 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
     .temp-box-label { font-size: 10px; font-weight: 800; color: #0284C7; }
     .temp-box-val { font-size: 20px; font-weight: 900; color: #0369A1; margin-top: 4px; }
     .sla-line { font-size: 11.5px; color: #475569; font-weight: 600; }
-    .otp-input-row { display: flex; gap: 10px; margin-top: 8px; }
-    .otp-input {
-      flex: 1; height: 48px; border: 2px solid #CBD5E1; border-radius: 14px;
-      font-size: 22px; font-weight: 900; letter-spacing: 8px; text-align: center; color: #0F172A; outline: none;
-    }
-    .otp-input:focus { border-color: #6F03A6; }
-    .btn-primary {
-      height: 48px; padding: 0 18px; border: none; border-radius: 14px;
-      background: #6F03A6; color: #FFFFFF; font-size: 13.5px; font-weight: 800; cursor: pointer;
-    }
-    .btn-primary:disabled { background: #94A3B8; cursor: not-allowed; }
-    .verified-banner {
-      background: #ECFDF5; border: 1px solid #A7F3D0; color: #059669;
-      padding: 12px 14px; border-radius: 14px; font-size: 13px; font-weight: 800; text-align: center;
-    }
     .outcome-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
     .outcome-btn {
       padding: 12px 10px; border-radius: 14px; border: 1.5px solid #E2E8F0; background: #F8FAFC;
@@ -128,6 +148,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
       width: 100%; margin-top: 10px; height: 48px; border: none; border-radius: 14px;
       background: #059669; color: #FFFFFF; font-size: 14px; font-weight: 800; cursor: pointer;
     }
+    .submit-full:disabled { background: #94A3B8; cursor: not-allowed; }
     .msg { margin-top: 10px; font-size: 12.5px; font-weight: 700; text-align: center; }
   </style>
 </head>
@@ -142,6 +163,20 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
   </div>
 
   <div class="container">
+    <div class="card otp-hero">
+      <div class="card-kicker" style="justify-content:center;">Delivery Confirmation OTP</div>
+      <p class="otp-hint">
+        Inspect the cargo and temperature below, then share this 4-digit OTP with Driver <strong>${driverName}</strong> to complete handover.
+      </p>
+      <div class="otp-box">${spacedOtp}</div>
+      <div class="otp-dock">Valid for ${destination}</div>
+      ${
+        otpVerified
+          ? `<div class="verified-banner">Delivery OTP Verified by Driver ✓</div>`
+          : ''
+      }
+    </div>
+
     <div class="card">
       <div class="card-kicker">Trip &amp; Carrier Details</div>
       <div class="route-row">
@@ -187,23 +222,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
     </div>
 
     <div class="card">
-      <div class="card-kicker">Step 1 · Verify 4-Digit Delivery OTP</div>
-      <div id="otpSection">
-        ${
-          otpVerified
-            ? `<div class="verified-banner">Delivery OTP Verified ✓</div>`
-            : `<p style="font-size:12px;color:#64748B;">Enter the 4-digit delivery OTP to unlock e-POD handover.</p>
-               <div class="otp-input-row">
-                 <input id="otpInput" class="otp-input" type="text" inputmode="numeric" maxlength="6" placeholder="••••" />
-                 <button id="verifyBtn" type="button" class="btn-primary">Verify OTP</button>
-               </div>
-               <div id="otpMsg" class="msg"></div>`
-        }
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-kicker">Step 2 · Receiver Delivery Outcome</div>
+      <div class="card-kicker">Receiver Delivery Outcome (Optional Sign-Off)</div>
       <div class="outcome-grid">
         <button type="button" class="outcome-btn selected" data-val="full_acceptance">Full Acceptance</button>
         <button type="button" class="outcome-btn" data-val="partial_acceptance">Partial Acceptance</button>
@@ -229,37 +248,6 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
         });
       });
 
-      var verifyBtn = document.getElementById('verifyBtn');
-      if (verifyBtn) {
-        verifyBtn.addEventListener('click', async function () {
-          var otp = (document.getElementById('otpInput').value || '').trim();
-          var msg = document.getElementById('otpMsg');
-          if (!otp) {
-            msg.style.color = '#DC2626';
-            msg.textContent = 'Please enter the 4-digit Delivery OTP.';
-            return;
-          }
-          verifyBtn.disabled = true;
-          msg.style.color = '#64748B';
-          msg.textContent = 'Verifying OTP...';
-          try {
-            var res = await fetch('/api/v1/consignee/portal/verify-otp?token=' + encodeURIComponent(TOKEN), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: TOKEN, otp: otp })
-            });
-            var json = await res.json();
-            if (!res.ok) throw new Error(json.message || 'Invalid Delivery OTP');
-            document.getElementById('otpSection').innerHTML =
-              '<div class="verified-banner">Delivery OTP Verified ✓</div>';
-          } catch (err) {
-            msg.style.color = '#DC2626';
-            msg.textContent = err.message || 'Verification failed';
-            verifyBtn.disabled = false;
-          }
-        });
-      }
-
       var submitBtn = document.getElementById('submitOutcomeBtn');
       if (submitBtn) {
         submitBtn.addEventListener('click', async function () {
@@ -275,12 +263,12 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
               body: JSON.stringify({ token: TOKEN, outcome: selectedOutcome, note: note })
             });
             var json = await res.json();
-            if (!res.ok) throw new Error(json.message || 'Could not submit outcome');
+            if (!res.ok) throw new Error(json.message || 'Driver must verify Delivery OTP first.');
             msg.style.color = '#059669';
             msg.textContent = 'e-POD Handover Recorded Successfully ✓';
           } catch (err) {
             msg.style.color = '#DC2626';
-            msg.textContent = err.message || 'Please verify Delivery OTP first.';
+            msg.textContent = err.message || 'Driver must verify Delivery OTP first.';
           } finally {
             submitBtn.disabled = false;
           }
