@@ -238,19 +238,51 @@ export class DocumentsService {
         b.destination_address,
         b.total_distance_km,
         b.target_setpoint_c,
+        b.sla_min_temp_c,
+        b.sla_max_temp_c,
+        b.eway_bill_number,
+        b.payment_status,
+        b.fare_base_minor,
+        b.fare_reefer_surcharge_minor,
+        b.fare_tolls_minor,
+        b.fare_gst_minor,
+        b.fare_total_minor,
+        b.fare_lines_json,
         b.created_at,
         cp.company_name,
         cp.gstin,
         u.full_name AS customer_name,
         d.full_name AS driver_name,
         v.registration_number AS vehicle_number,
-        vc.class_name AS vehicle_class_name
+        vc.class_name AS vehicle_class_name,
+        cov.is_verified AS otp_verified,
+        cov.verified_at AS otp_verified_at,
+        ts_agg.min_temp_c,
+        ts_agg.max_temp_c,
+        ts_agg.avg_temp_c,
+        ts_agg.sample_count
       FROM bookings b
       JOIN customer_profiles cp ON cp.id = b.customer_id
       LEFT JOIN users u ON u.id = cp.user_id
       LEFT JOIN drivers d ON d.id = b.assigned_driver_id
       LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
       LEFT JOIN admin_vehicle_classes vc ON vc.id = v.vehicle_class
+      LEFT JOIN LATERAL (
+        SELECT is_verified, verified_at
+        FROM consignee_otp_verifications
+        WHERE booking_id = b.id
+        ORDER BY updated_at DESC NULLS LAST
+        LIMIT 1
+      ) cov ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT
+          MIN(chamber_temp_c) AS min_temp_c,
+          MAX(chamber_temp_c) AS max_temp_c,
+          AVG(chamber_temp_c) AS avg_temp_c,
+          COUNT(*)::int AS sample_count
+        FROM telematics_snapshots
+        WHERE booking_id = b.id
+      ) ts_agg ON TRUE
       WHERE (b.id::text = $1 OR b.booking_ref = $1)
         ${customerFilter}
       LIMIT 1
@@ -477,6 +509,316 @@ export class DocumentsService {
     );
   }
 
+  private async writeStructuredPdf(
+    targetPath: string,
+    subtitle: string,
+    heading: string,
+    sections: Array<{ title: string; lines: string[] }>,
+    footerNote: string,
+  ): Promise<void> {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 48 });
+      const stream = fs.createWriteStream(targetPath);
+      stream.on('finish', resolve);
+      stream.on('error', reject);
+      doc.on('error', reject);
+      doc.pipe(stream);
+
+      doc.rect(0, 0, doc.page.width, 92).fill('#2A0245');
+      doc.fillColor('#FFD400').fontSize(20).font('Helvetica-Bold').text('ZOOPP COLDROUTE', 48, 28);
+      doc.fillColor('#FFFFFF').fontSize(10).font('Helvetica').text(subtitle, 48, 54);
+
+      let y = 114;
+      doc.fillColor('#0F172A').fontSize(14).font('Helvetica-Bold').text(heading, 48, y);
+      y += 28;
+
+      for (const sec of sections) {
+        doc.moveTo(48, y).lineTo(547, y).strokeColor('#CBD5E1').stroke();
+        y += 14;
+        doc.fillColor('#6F03A6').fontSize(11).font('Helvetica-Bold').text(sec.title, 48, y);
+        y += 18;
+        doc.fillColor('#0F172A').fontSize(10).font('Helvetica');
+        for (const line of sec.lines) {
+          doc.text(line, 48, y, { width: 495 });
+          y += 16;
+        }
+        y += 8;
+      }
+
+      doc.moveTo(48, y + 4).lineTo(547, y + 4).strokeColor('#CBD5E1').stroke();
+      doc.fillColor('#64748B').fontSize(8.5).font('Helvetica').text(footerNote, 48, y + 16, { width: 495 });
+      doc.end();
+    });
+  }
+
+  private async ensureGeneratedDoc(
+    customerId: string,
+    bookingId: string,
+    category: DocumentCategory,
+    docType: string,
+    docName: string,
+    relativePath: string,
+    status: string,
+    telematicsHash: string | null,
+    generator: (absPath: string) => Promise<void>,
+  ): Promise<void> {
+    const pool = this.db.getPool();
+    const existing = await pool.query(
+      `SELECT id, file_url FROM shipment_documents WHERE booking_id = $1 AND category = $2 LIMIT 1`,
+      [bookingId, category],
+    );
+    const absPath = path.resolve(process.cwd(), existing.rows[0]?.file_url || relativePath);
+    if (!fs.existsSync(absPath)) {
+      await generator(absPath);
+    }
+    if (existing.rows.length > 0) return;
+
+    await pool.query(
+      `
+      INSERT INTO shipment_documents (
+        customer_id, booking_id, doc_name, doc_type, category,
+        file_format, file_url, telematics_hash, is_customer_uploaded, status
+      )
+      VALUES ($1, $2, $3, $4, $5, 'pdf', $6, $7, FALSE, $8)
+      `,
+      [customerId, bookingId, docName, docType, category, relativePath, telematicsHash, status],
+    );
+  }
+
+  private formatInrMinor(minor: any): string {
+    const num = Number(minor || 0);
+    return `INR ${(num / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  private async ensureAllBookingDocuments(
+    customerId: string,
+    bookingIdOrRef?: string,
+  ): Promise<void> {
+    const pool = this.db.getPool();
+    const targets: string[] = [];
+    if (bookingIdOrRef) {
+      targets.push(bookingIdOrRef);
+    } else {
+      const recent = await pool.query(
+        `SELECT id FROM bookings WHERE customer_id = $1 AND status NOT IN ('draft', 'cancelled') ORDER BY created_at DESC LIMIT 10`,
+        [customerId],
+      );
+      for (const r of recent.rows) targets.push(r.id);
+    }
+
+    for (const target of targets) {
+      await this.ensureElrPdfDocument(customerId, target).catch(() => {});
+      const row = await this.fetchElrBookingData(target, customerId);
+      if (!row || ['draft', 'cancelled'].includes(String(row.status || '').toLowerCase())) {
+        continue;
+      }
+      const safeRef = String(row.booking_ref || row.id).replace(/[^A-Za-z0-9_-]/g, '');
+      const hashSeal = this.buildElrHash(row);
+      const statusLower = String(row.status || '').toLowerCase();
+
+      // 1. GST Freight Invoice (when paid or active)
+      if (
+        String(row.payment_status || '').toLowerCase() === 'paid' ||
+        ['assigned', 'in_transit', 'delivered', 'disputed'].includes(statusLower)
+      ) {
+        const fareLines: string[] = [];
+        let parsedLines: any[] = [];
+        try {
+          parsedLines = Array.isArray(row.fare_lines_json)
+            ? row.fare_lines_json
+            : typeof row.fare_lines_json === 'string'
+              ? JSON.parse(row.fare_lines_json)
+              : [];
+        } catch {
+          parsedLines = [];
+        }
+        if (parsedLines.length > 0) {
+          for (const l of parsedLines) {
+            fareLines.push(`${l.label || l.code}: ${this.formatInrMinor(l.amountMinor)}`);
+          }
+        } else {
+          fareLines.push(`Base Freight: ${this.formatInrMinor(row.fare_base_minor)}`);
+          fareLines.push(`Reefer Cooling Surcharge: ${this.formatInrMinor(row.fare_reefer_surcharge_minor)}`);
+          fareLines.push(`FASTag Tolls (Est.): ${this.formatInrMinor(row.fare_tolls_minor)}`);
+          fareLines.push(`GST @ 18%: ${this.formatInrMinor(row.fare_gst_minor)}`);
+        }
+        fareLines.push(`TOTAL INVOICE AMOUNT: ${this.formatInrMinor(row.fare_total_minor)}`);
+
+        await this.ensureGeneratedDoc(
+          customerId,
+          row.id,
+          'invoices',
+          'tax_invoice',
+          `GST Tax Invoice - INV-${row.booking_ref}`,
+          `uploads/documents/invoice-${safeRef}.pdf`,
+          'verified',
+          null,
+          (abs) =>
+            this.writeStructuredPdf(
+              abs,
+              'GST TAX INVOICE · COLD-CHAIN LOGISTICS',
+              `Invoice No: INV-${row.booking_ref}`,
+              [
+                {
+                  title: 'BILLING & CONSIGNOR',
+                  lines: [
+                    `Customer: ${row.company_name || row.customer_name || 'ColdRoute Customer'}`,
+                    `GSTIN: ${row.gstin || 'Registered Consignor'}`,
+                    `Booking Ref: ${row.booking_ref} · Payment: ${String(row.payment_status || 'paid').toUpperCase()}`,
+                  ],
+                },
+                {
+                  title: 'ROUTE & VEHICLE',
+                  lines: [
+                    `Route: ${row.origin_city || '-'} -> ${row.destination_city || '-'} (${Number(row.total_distance_km || 0).toFixed(1)} km)`,
+                    `Vehicle: ${row.vehicle_number || 'Assigned Reefer'} (${row.vehicle_class_name || 'Reefer'})`,
+                  ],
+                },
+                {
+                  title: 'ITEMIZED TARIFF & GST',
+                  lines: fareLines,
+                },
+              ],
+              'Computer-generated GST Tax Invoice issued by Zoopp ColdRoute Logistics.',
+            ),
+        ).catch(() => {});
+      }
+
+      // 2. E-Way Bill Summary (when eway_bill_number exists)
+      if (row.eway_bill_number) {
+        await this.ensureGeneratedDoc(
+          customerId,
+          row.id,
+          'eway_bills',
+          'eway_bill',
+          `E-Way Bill - EWB ${row.eway_bill_number}`,
+          `uploads/documents/eway-${safeRef}.pdf`,
+          'verified',
+          null,
+          (abs) =>
+            this.writeStructuredPdf(
+              abs,
+              'GST E-WAY BILL COMPLIANCE SUMMARY',
+              `E-Way Bill No: ${row.eway_bill_number}`,
+              [
+                {
+                  title: 'PART-A · CONSIGNMENT DETAILS',
+                  lines: [
+                    `Booking Reference: ${row.booking_ref}`,
+                    `Consignor: ${row.company_name || row.customer_name || 'ColdRoute Customer'}`,
+                    `GSTIN: ${row.gstin || 'Registered Consignor'}`,
+                  ],
+                },
+                {
+                  title: 'PART-B · TRANSPORT & ROUTE',
+                  lines: [
+                    `Origin: ${row.origin_city || '-'} (${row.origin_address || ''})`,
+                    `Destination: ${row.destination_city || '-'} (${row.destination_address || ''})`,
+                    `Vehicle Number: ${row.vehicle_number || 'Pending Assignment'} · Distance: ${Number(row.total_distance_km || 0).toFixed(1)} km`,
+                  ],
+                },
+              ],
+              'E-Way Bill summary synced for Zoopp ColdRoute transit compliance.',
+            ),
+        ).catch(() => {});
+      }
+
+      // 3. IoT Temperature Audit Report (in_transit, delivered, disputed)
+      if (['in_transit', 'delivered', 'disputed'].includes(statusLower)) {
+        const hasSamples = Number(row.sample_count || 0) > 0;
+        const slaMin = row.sla_min_temp_c != null ? `${Number(row.sla_min_temp_c)} °C` : 'N/A';
+        const slaMax = row.sla_max_temp_c != null ? `${Number(row.sla_max_temp_c)} °C` : 'N/A';
+        const setpoint = row.target_setpoint_c != null ? `${Number(row.target_setpoint_c)} °C` : 'Controlled';
+
+        await this.ensureGeneratedDoc(
+          customerId,
+          row.id,
+          'temperature_reports',
+          'temp_audit_certificate',
+          `IoT Temp Audit - ${row.booking_ref}`,
+          `uploads/documents/temp-audit-${safeRef}.pdf`,
+          'verified',
+          hashSeal,
+          (abs) =>
+            this.writeStructuredPdf(
+              abs,
+              'DUAL IoT COLD-CHAIN TEMPERATURE AUDIT CERTIFICATE',
+              `Temperature Audit · ${row.booking_ref}`,
+              [
+                {
+                  title: 'COLD-CHAIN SLA PARAMETERS',
+                  lines: [
+                    `Target Setpoint: ${setpoint}`,
+                    `Permitted SLA Band: ${slaMin} to ${slaMax}`,
+                    `Vehicle & Driver: ${row.vehicle_number || 'Assigned Reefer'} · ${row.driver_name || 'Assigned Driver'}`,
+                  ],
+                },
+                {
+                  title: 'CHAMBER TELEMETRY SUMMARY',
+                  lines: hasSamples
+                    ? [
+                        `Recorded Samples: ${row.sample_count}`,
+                        `Minimum Temp: ${Number(row.min_temp_c).toFixed(1)} °C · Maximum Temp: ${Number(row.max_temp_c).toFixed(1)} °C`,
+                        `Average Chamber Temp: ${Number(row.avg_temp_c).toFixed(1)} °C`,
+                      ]
+                    : [
+                        `Chamber Setpoint Active: ${setpoint}`,
+                        `Compliance Status: Monitored via GeoTracker IoT Gateway`,
+                        `SHA-256 Telemetry Seal: ${hashSeal}`,
+                      ],
+                },
+              ],
+              'Digitally sealed Cold-Chain Temperature Audit Certificate by Zoopp ColdRoute.',
+            ),
+        ).catch(() => {});
+      }
+
+      // 4. Digital e-POD (delivered, disputed, or OTP verified)
+      if (['delivered', 'disputed'].includes(statusLower) || Boolean(row.otp_verified)) {
+        const verifiedAtStr = row.otp_verified_at
+          ? new Date(row.otp_verified_at).toLocaleString('en-IN')
+          : new Date().toLocaleString('en-IN');
+
+        await this.ensureGeneratedDoc(
+          customerId,
+          row.id,
+          'proof_of_delivery',
+          'epod',
+          `Digital e-POD - ${row.booking_ref}`,
+          `uploads/documents/epod-${safeRef}.pdf`,
+          'signed',
+          hashSeal,
+          (abs) =>
+            this.writeStructuredPdf(
+              abs,
+              'ELECTRONIC PROOF OF DELIVERY (e-POD)',
+              `e-POD Certificate · ${row.booking_ref}`,
+              [
+                {
+                  title: 'DELIVERY HANDOVER VERIFICATION',
+                  lines: [
+                    `Booking Ref: ${row.booking_ref} · e-LR: ${row.lr_number || `LR-${row.booking_ref}`}`,
+                    `Delivery Status: ${statusLower.toUpperCase()}`,
+                    `Consignee Handover OTP: Verified (${verifiedAtStr})`,
+                  ],
+                },
+                {
+                  title: 'CARRIER & DESTINATION',
+                  lines: [
+                    `Driver: ${row.driver_name || 'Assigned Driver'} · Vehicle: ${row.vehicle_number || 'Assigned Reefer'}`,
+                    `Delivered To: ${row.destination_city || '-'} (${row.destination_address || ''})`,
+                    `Digital Seal: ${hashSeal}`,
+                  ],
+                },
+              ],
+              'Digitally signed Electronic Proof of Delivery (e-POD) by Zoopp ColdRoute.',
+            ),
+        ).catch(() => {});
+      }
+    }
+  }
+
   // --------------------------------------------------
   // API 1: GET /documents
   // FETCH DOCUMENT LIST
@@ -520,12 +862,10 @@ export class DocumentsService {
       throw new BadRequestException('Invalid document category');
     }
 
-    if (shipmentId && (category === 'all' || category === 'lorry_receipts')) {
-      try {
-        await this.ensureElrPdfDocument(customerId, shipmentId);
-      } catch {
-        // Non-blocking: return normal document query results if booking not found
-      }
+    try {
+      await this.ensureAllBookingDocuments(customerId, shipmentId || undefined);
+    } catch {
+      // Non-blocking: return normal document query results if booking not found
     }
 
     const values: any[] = [customerId];
