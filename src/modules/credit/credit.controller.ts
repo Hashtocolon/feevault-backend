@@ -30,4 +30,13 @@ export class CreditController {
 
     return this.creditService.linkMasterContract(contractRef, body?.customerId, userId);
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('contracts/request')
+  async requestEnterpriseContract(
+    @Body() body: { contractType?: string; planLabel?: string; estimatedTripsPerMonth?: string; notes?: string },
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.creditService.requestEnterpriseContract(body || {}, userId);
+  }
 }

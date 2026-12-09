@@ -167,4 +167,61 @@ export class CreditService {
       message: 'Master contract linked successfully',
     };
   }
+
+  async requestEnterpriseContract(
+    body: { contractType?: string; planLabel?: string; estimatedTripsPerMonth?: string; notes?: string },
+    userId: string,
+  ) {
+    if (!userId) {
+      throw new BadRequestException('User ID is required');
+    }
+
+    const profRes = await this.db.query(
+      `SELECT cp.id, cp.company_name, cp.display_name, u.mobile_number, u.full_name
+       FROM customer_profiles cp
+       JOIN users u ON u.id = cp.user_id
+       WHERE cp.user_id = $1
+       LIMIT 1`,
+      [userId],
+    );
+    const prof = profRes.rows[0];
+    if (!prof) {
+      throw new NotFoundException('Customer profile not found');
+    }
+
+    const planLabel = body.planLabel || (body.contractType === 'annual_contract' ? 'Annual Rate Contract' : 'Monthly Contract');
+    const tripsEstimate = body.estimatedTripsPerMonth?.trim() || 'Not specified';
+    const notes = body.notes?.trim() || 'Customer requested enterprise contract rate card.';
+    const ticketCode = `CTR-${Date.now().toString(36).toUpperCase()}`;
+
+    const desc = [
+      `Plan Requested: ${planLabel} (${body.contractType || 'contract'})`,
+      `Company: ${prof.company_name || prof.display_name || prof.full_name || 'Customer'}`,
+      `Phone: ${prof.mobile_number || 'N/A'}`,
+      `Estimated Monthly Volume: ${tripsEstimate}`,
+      `Notes: ${notes}`,
+    ].join('\n');
+
+    await this.db.query(
+      `INSERT INTO support_tickets (
+         ticket_code,
+         customer_id,
+         booking_id,
+         issue_category,
+         title,
+         description,
+         status,
+         created_at,
+         updated_at
+       ) VALUES ($1, $2, NULL, 'contract_request', $3, $4, 'open', NOW(), NOW())`,
+      [ticketCode, prof.id, `Enterprise Contract Request: ${planLabel}`, desc],
+    );
+
+    return {
+      success: true,
+      ticketCode,
+      planLabel,
+      message: `Contract request ${ticketCode} submitted to Zoopp Enterprise Sales.`,
+    };
+  }
 }
