@@ -201,9 +201,7 @@ export class ConsigneeService {
     const finalStatus =
       cleanOutcome.includes('reject') || cleanOutcome.includes('fail')
         ? 'delivery_rejected'
-        : cleanOutcome.includes('excursion')
-          ? 'disputed'
-          : 'delivered';
+        : 'delivered';
 
     // Update bookings status
     try {
