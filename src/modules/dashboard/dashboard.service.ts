@@ -725,6 +725,7 @@ export class DashboardService {
         currentTempC: temp,
         tempStatus: temperatureStatus,
         status: row.shipment_status,
+        rawStatus: row.raw_status || row.shipment_status,
         fareTotal: row.fare_total_minor != null ? (Number(row.fare_total_minor) / 100).toFixed(2) : '',
         paymentStatus: row.payment_status ?? '',
         refundStatus: row.refund_status ?? '',
