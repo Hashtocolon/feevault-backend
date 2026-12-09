@@ -110,23 +110,6 @@ export class RatingService {
         );
       }
 
-
-      // Check e-POD
-      const epodResult = await client.query(
-        `SELECT id
-         FROM epods
-         WHERE booking_id = $1
-         LIMIT 1`,
-        [booking.id],
-
-      );
-
-      if (!epodResult.rows.length) {
-        throw new BadRequestException(
-          'Rating is available only after e-POD generation.',
-        );
-      }
-
       // Save rating
       await client.query(
         `INSERT INTO trip_ratings (

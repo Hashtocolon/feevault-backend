@@ -509,7 +509,13 @@ export class DashboardService {
          latest_claim.id AS claim_id,
          latest_claim.status AS claim_status,
          latest_claim.claim_value_minor,
-         latest_claim.is_within_24hr_window
+         latest_claim.is_within_24hr_window,
+
+         latest_rating.rating_stars,
+         latest_rating.hygiene_grade_observed,
+         latest_rating.tags AS rating_tags,
+         latest_rating.feedback AS rating_feedback,
+         latest_rating.created_at AS rated_at
 
        FROM filtered_shipments f
 
@@ -571,6 +577,19 @@ export class DashboardService {
          ORDER BY c.filed_at DESC
          LIMIT 1
        ) latest_claim ON TRUE
+
+       LEFT JOIN LATERAL (
+         SELECT
+           tr.rating_stars,
+           tr.hygiene_grade_observed,
+           tr.tags,
+           tr.feedback,
+           tr.created_at
+         FROM trip_ratings tr
+         WHERE tr.booking_id = f.id
+         ORDER BY tr.created_at DESC
+         LIMIT 1
+       ) latest_rating ON TRUE
 
        ORDER BY f.created_at DESC
 
@@ -744,6 +763,16 @@ export class DashboardService {
               hygieneGrade: gradeRaw,
             }
           : null,
+        userRating:
+          row.rating_stars != null
+            ? {
+                ratingStars: Number(row.rating_stars),
+                hygieneGradeObserved: row.hygiene_grade_observed || null,
+                tags: Array.isArray(row.rating_tags) ? row.rating_tags : [],
+                feedback: row.rating_feedback || null,
+                ratedAt: row.rated_at || null,
+              }
+            : null,
         claim,
         actions,
       };
