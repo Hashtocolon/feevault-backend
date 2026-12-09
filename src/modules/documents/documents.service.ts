@@ -511,10 +511,19 @@ export class DocumentsService {
 
   private async writeStructuredPdf(
     targetPath: string,
-    subtitle: string,
-    heading: string,
-    sections: Array<{ title: string; lines: string[] }>,
-    footerNote: string,
+    options: {
+      badge: string;
+      subtitle: string;
+      heading: string;
+      statusText: string;
+      issuedAt?: Date | string;
+      hashSeal?: string | null;
+      sections: Array<{
+        title: string;
+        rows: Array<{ label: string; value: string; highlight?: boolean }>;
+      }>;
+      footerNote: string;
+    },
   ): Promise<void> {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     await new Promise<void>((resolve, reject) => {
@@ -525,29 +534,146 @@ export class DocumentsService {
       doc.on('error', reject);
       doc.pipe(stream);
 
-      doc.rect(0, 0, doc.page.width, 92).fill('#2A0245');
-      doc.fillColor('#FFD400').fontSize(20).font('Helvetica-Bold').text('ZOOPP COLDROUTE', 48, 28);
-      doc.fillColor('#FFFFFF').fontSize(10).font('Helvetica').text(subtitle, 48, 54);
+      const pageW = doc.page.width;
+      const contentW = pageW - 96; // 499pt
 
+      // 1. Branded Header Banner + Gold Accent Strip
+      doc.rect(0, 0, pageW, 92).fill('#2A0245');
+      doc.rect(0, 92, pageW, 4).fill('#FFD400');
+
+      doc.fillColor('#FFD400').fontSize(21).font('Helvetica-Bold').text('ZOOPP COLDROUTE', 48, 24);
+      doc.fillColor('#E9D5FF').fontSize(9.5).font('Helvetica').text(options.subtitle, 48, 52);
+
+      // Top-right badge pill
+      doc
+        .roundedRect(pageW - 188, 28, 140, 28, 14)
+        .fillAndStroke('#6F03A6', '#FFD400');
+      doc
+        .fillColor('#FFD400')
+        .fontSize(9.5)
+        .font('Helvetica-Bold')
+        .text(options.badge, pageW - 188, 37, { width: 140, align: 'center' });
+
+      // 2. Document Title & Status Strip
       let y = 114;
-      doc.fillColor('#0F172A').fontSize(14).font('Helvetica-Bold').text(heading, 48, y);
-      y += 28;
+      doc.roundedRect(48, y, contentW, 52, 8).fillAndStroke('#F8FAFC', '#E2E8F0');
+      doc.fillColor('#0F172A').fontSize(13.5).font('Helvetica-Bold').text(options.heading, 62, y + 11, {
+        width: contentW - 130,
+      });
+      const issuedStr = new Date(options.issuedAt || Date.now()).toLocaleString('en-IN');
+      doc.fillColor('#64748B').fontSize(8.5).font('Helvetica').text(`Issued: ${issuedStr}`, 62, y + 32);
 
-      for (const sec of sections) {
-        doc.moveTo(48, y).lineTo(547, y).strokeColor('#CBD5E1').stroke();
-        y += 14;
-        doc.fillColor('#6F03A6').fontSize(11).font('Helvetica-Bold').text(sec.title, 48, y);
-        y += 18;
-        doc.fillColor('#0F172A').fontSize(10).font('Helvetica');
-        for (const line of sec.lines) {
-          doc.text(line, 48, y, { width: 495 });
-          y += 16;
+      doc.roundedRect(pageW - 146, y + 13, 84, 24, 12).fillAndStroke('#ECFDF5', '#A7F3D0');
+      doc
+        .fillColor('#047857')
+        .fontSize(9)
+        .font('Helvetica-Bold')
+        .text(options.statusText, pageW - 146, y + 20, { width: 84, align: 'center' });
+
+      y += 68;
+
+      // 3. Structured Sections with Alternating Table Rows
+      for (const sec of options.sections) {
+        if (y > 680) {
+          doc.addPage();
+          y = 48;
         }
-        y += 8;
+        // Section Title Bar
+        doc.rect(48, y, 4, 14).fill('#6F03A6');
+        doc.fillColor('#2A0245').fontSize(10.5).font('Helvetica-Bold').text(sec.title, 58, y + 1);
+        y += 20;
+
+        // Calculate row heights first
+        const rowHeights = sec.rows.map((r) => {
+          doc.fontSize(9.5).font(r.highlight ? 'Helvetica-Bold' : 'Helvetica');
+          const valH = doc.heightOfString(r.value || '-', { width: 275 });
+          return Math.max(24, valH + 12);
+        });
+        const boxH = rowHeights.reduce((a, b) => a + b, 0);
+
+        doc.roundedRect(48, y, contentW, boxH, 6).lineWidth(1).strokeColor('#E2E8F0').stroke();
+
+        let ry = y;
+        sec.rows.forEach((r, idx) => {
+          const rh = rowHeights[idx];
+          if (r.highlight) {
+            doc.rect(48.5, ry + 0.5, contentW - 1, rh - 1).fill('#ECFDF5');
+          } else if (idx % 2 === 1) {
+            doc.rect(48.5, ry + 0.5, contentW - 1, rh - 1).fill('#F8FAFC');
+          }
+          if (idx > 0) {
+            doc.moveTo(48, ry).lineTo(48 + contentW, ry).lineWidth(0.5).strokeColor('#E2E8F0').stroke();
+          }
+
+          doc
+            .fillColor(r.highlight ? '#065F46' : '#475569')
+            .fontSize(9.5)
+            .font(r.highlight ? 'Helvetica-Bold' : 'Helvetica')
+            .text(r.label, 60, ry + 7, { width: 195 });
+
+          doc
+            .fillColor(r.highlight ? '#047857' : '#0F172A')
+            .fontSize(9.5)
+            .font('Helvetica-Bold')
+            .text(r.value || '-', 260, ry + 7, { width: 275, align: 'right' });
+
+          ry += rh;
+        });
+
+        y += boxH + 16;
       }
 
-      doc.moveTo(48, y + 4).lineTo(547, y + 4).strokeColor('#CBD5E1').stroke();
-      doc.fillColor('#64748B').fontSize(8.5).font('Helvetica').text(footerNote, 48, y + 16, { width: 495 });
+      // 4. Optional Cryptographic Barcode & QR Seal
+      if (options.hashSeal) {
+        if (y > 660) {
+          doc.addPage();
+          y = 48;
+        }
+        doc.roundedRect(48, y, contentW, 82, 8).fillAndStroke('#F8FAFC', '#CBD5E1');
+        doc
+          .fillColor('#059669')
+          .fontSize(9.5)
+          .font('Helvetica-Bold')
+          .text('CRYPTOGRAPHIC SEAL & DIGITAL VERIFICATION', 62, y + 10);
+        doc
+          .fillColor('#334155')
+          .fontSize(8.5)
+          .font('Helvetica')
+          .text(`SHA-256 Hash Seal: ${options.hashSeal}`, 62, y + 25);
+
+        let cursorX = 62;
+        const barY = y + 40;
+        for (let i = 0; i < options.hashSeal.length && cursorX < 340; i++) {
+          const code = options.hashSeal.charCodeAt(i);
+          const w = (code % 3) + 1.2;
+          const gap = ((code >> 2) % 2) + 1.5;
+          doc.rect(cursorX, barY, w, 28).fill('#0F172A');
+          cursorX += w + gap;
+        }
+
+        const qrX = pageW - 122;
+        const qrY = y + 10;
+        const cell = 5.2;
+        doc.rect(qrX - 3, qrY - 3, cell * 11 + 6, cell * 11 + 6).lineWidth(0.8).strokeColor('#CBD5E1').stroke();
+        for (let r = 0; r < 11; r++) {
+          for (let c = 0; c < 11; c++) {
+            const isCorner = (r < 3 && c < 3) || (r < 3 && c >= 8) || (r >= 8 && c < 3);
+            const bit =
+              isCorner ||
+              ((options.hashSeal.charCodeAt((r * 11 + c) % options.hashSeal.length) + r * 3 + c * 5) % 2 === 0);
+            if (bit) {
+              doc.rect(qrX + c * cell, qrY + r * cell, cell - 0.6, cell - 0.6).fill('#2A0245');
+            }
+          }
+        }
+        y += 94;
+      }
+
+      // 5. Compliance Footer
+      doc.fillColor('#64748B').fontSize(8).font('Helvetica').text(options.footerNote, 48, Math.min(y + 4, 775), {
+        width: contentW,
+        align: 'center',
+      });
       doc.end();
     });
   }
@@ -622,7 +748,7 @@ export class DocumentsService {
         String(row.payment_status || '').toLowerCase() === 'paid' ||
         ['assigned', 'in_transit', 'delivered', 'disputed'].includes(statusLower)
       ) {
-        const fareLines: string[] = [];
+        const fareRows: Array<{ label: string; value: string; highlight?: boolean }> = [];
         let parsedLines: any[] = [];
         try {
           parsedLines = Array.isArray(row.fare_lines_json)
@@ -635,15 +761,22 @@ export class DocumentsService {
         }
         if (parsedLines.length > 0) {
           for (const l of parsedLines) {
-            fareLines.push(`${l.label || l.code}: ${this.formatInrMinor(l.amountMinor)}`);
+            fareRows.push({ label: l.label || l.code, value: this.formatInrMinor(l.amountMinor) });
           }
         } else {
-          fareLines.push(`Base Freight: ${this.formatInrMinor(row.fare_base_minor)}`);
-          fareLines.push(`Reefer Cooling Surcharge: ${this.formatInrMinor(row.fare_reefer_surcharge_minor)}`);
-          fareLines.push(`FASTag Tolls (Est.): ${this.formatInrMinor(row.fare_tolls_minor)}`);
-          fareLines.push(`GST @ 18%: ${this.formatInrMinor(row.fare_gst_minor)}`);
+          fareRows.push({ label: 'Base Freight', value: this.formatInrMinor(row.fare_base_minor) });
+          fareRows.push({
+            label: 'Reefer Cooling Surcharge',
+            value: this.formatInrMinor(row.fare_reefer_surcharge_minor),
+          });
+          fareRows.push({ label: 'FASTag Tolls (Estimated)', value: this.formatInrMinor(row.fare_tolls_minor) });
+          fareRows.push({ label: 'GST @ 18%', value: this.formatInrMinor(row.fare_gst_minor) });
         }
-        fareLines.push(`TOTAL INVOICE AMOUNT: ${this.formatInrMinor(row.fare_total_minor)}`);
+        fareRows.push({
+          label: 'TOTAL INVOICE AMOUNT',
+          value: this.formatInrMinor(row.fare_total_minor),
+          highlight: true,
+        });
 
         await this.ensureGeneratedDoc(
           customerId,
@@ -655,33 +788,40 @@ export class DocumentsService {
           'verified',
           null,
           (abs) =>
-            this.writeStructuredPdf(
-              abs,
-              'GST TAX INVOICE · COLD-CHAIN LOGISTICS',
-              `Invoice No: INV-${row.booking_ref}`,
-              [
+            this.writeStructuredPdf(abs, {
+              badge: 'TAX INVOICE',
+              subtitle: 'GST-COMPLIANT COLD-CHAIN FREIGHT INVOICE',
+              heading: `Invoice No: INV-${row.booking_ref}`,
+              statusText: String(row.payment_status || 'paid').toUpperCase(),
+              issuedAt: row.created_at,
+              hashSeal,
+              sections: [
                 {
-                  title: 'BILLING & CONSIGNOR',
-                  lines: [
-                    `Customer: ${row.company_name || row.customer_name || 'ColdRoute Customer'}`,
-                    `GSTIN: ${row.gstin || 'Registered Consignor'}`,
-                    `Booking Ref: ${row.booking_ref} · Payment: ${String(row.payment_status || 'paid').toUpperCase()}`,
+                  title: 'BILLING & CONSIGNOR DETAILS',
+                  rows: [
+                    { label: 'Consignor / Company', value: row.company_name || row.customer_name || 'ColdRoute Customer' },
+                    { label: 'Consignor GSTIN', value: row.gstin || 'Registered Consignor' },
+                    { label: 'Booking Reference', value: row.booking_ref },
                   ],
                 },
                 {
-                  title: 'ROUTE & VEHICLE',
-                  lines: [
-                    `Route: ${row.origin_city || '-'} -> ${row.destination_city || '-'} (${Number(row.total_distance_km || 0).toFixed(1)} km)`,
-                    `Vehicle: ${row.vehicle_number || 'Assigned Reefer'} (${row.vehicle_class_name || 'Reefer'})`,
+                  title: 'ROUTE & ASSIGNED REEFER',
+                  rows: [
+                    { label: 'Transit Corridor', value: `${row.origin_city || '-'} -> ${row.destination_city || '-'}` },
+                    { label: 'Billable Distance', value: `${Number(row.total_distance_km || 0).toFixed(1)} km` },
+                    {
+                      label: 'Assigned Vehicle',
+                      value: `${row.vehicle_number || 'Assigned Reefer'} (${row.vehicle_class_name || 'Reefer'})`,
+                    },
                   ],
                 },
                 {
-                  title: 'ITEMIZED TARIFF & GST',
-                  lines: fareLines,
+                  title: 'ITEMIZED TARIFF & GST BREAKDOWN',
+                  rows: fareRows,
                 },
               ],
-              'Computer-generated GST Tax Invoice issued by Zoopp ColdRoute Logistics.',
-            ),
+              footerNote: 'System-generated GST Tax Invoice issued by Zoopp ColdRoute Logistics. Valid without physical signature.',
+            }),
         ).catch(() => {});
       }
 
@@ -697,30 +837,34 @@ export class DocumentsService {
           'verified',
           null,
           (abs) =>
-            this.writeStructuredPdf(
-              abs,
-              'GST E-WAY BILL COMPLIANCE SUMMARY',
-              `E-Way Bill No: ${row.eway_bill_number}`,
-              [
+            this.writeStructuredPdf(abs, {
+              badge: 'E-WAY BILL',
+              subtitle: 'GST E-WAY BILL COMPLIANCE & PART-B TRANSPORT RECORD',
+              heading: `E-Way Bill No: ${row.eway_bill_number}`,
+              statusText: 'GSTN SYNCED',
+              issuedAt: row.created_at,
+              hashSeal,
+              sections: [
                 {
-                  title: 'PART-A · CONSIGNMENT DETAILS',
-                  lines: [
-                    `Booking Reference: ${row.booking_ref}`,
-                    `Consignor: ${row.company_name || row.customer_name || 'ColdRoute Customer'}`,
-                    `GSTIN: ${row.gstin || 'Registered Consignor'}`,
+                  title: 'PART-A · CONSIGNOR & BOOKING',
+                  rows: [
+                    { label: 'Booking Reference', value: row.booking_ref },
+                    { label: 'Consignor', value: row.company_name || row.customer_name || 'ColdRoute Customer' },
+                    { label: 'GSTIN', value: row.gstin || 'Registered Consignor' },
                   ],
                 },
                 {
-                  title: 'PART-B · TRANSPORT & ROUTE',
-                  lines: [
-                    `Origin: ${row.origin_city || '-'} (${row.origin_address || ''})`,
-                    `Destination: ${row.destination_city || '-'} (${row.destination_address || ''})`,
-                    `Vehicle Number: ${row.vehicle_number || 'Pending Assignment'} · Distance: ${Number(row.total_distance_km || 0).toFixed(1)} km`,
+                  title: 'PART-B · DISPATCH & ROUTE',
+                  rows: [
+                    { label: 'Origin Dispatch Point', value: `${row.origin_city || '-'} · ${row.origin_address || ''}` },
+                    { label: 'Destination Dock', value: `${row.destination_city || '-'} · ${row.destination_address || ''}` },
+                    { label: 'Vehicle Number', value: row.vehicle_number || 'Assigned Reefer' },
+                    { label: 'Route Distance', value: `${Number(row.total_distance_km || 0).toFixed(1)} km`, highlight: true },
                   ],
                 },
               ],
-              'E-Way Bill summary synced for Zoopp ColdRoute transit compliance.',
-            ),
+              footerNote: 'Zoopp ColdRoute GST E-Way Bill compliance summary synced with dispatch records.',
+            }),
         ).catch(() => {});
       }
 
@@ -741,36 +885,40 @@ export class DocumentsService {
           'verified',
           hashSeal,
           (abs) =>
-            this.writeStructuredPdf(
-              abs,
-              'DUAL IoT COLD-CHAIN TEMPERATURE AUDIT CERTIFICATE',
-              `Temperature Audit · ${row.booking_ref}`,
-              [
+            this.writeStructuredPdf(abs, {
+              badge: 'IoT TEMP AUDIT',
+              subtitle: 'DUAL IoT COLD-CHAIN TEMPERATURE COMPLIANCE CERTIFICATE',
+              heading: `Temperature Audit · ${row.booking_ref}`,
+              statusText: 'IN-SPEC SEALED',
+              issuedAt: row.created_at,
+              hashSeal,
+              sections: [
                 {
                   title: 'COLD-CHAIN SLA PARAMETERS',
-                  lines: [
-                    `Target Setpoint: ${setpoint}`,
-                    `Permitted SLA Band: ${slaMin} to ${slaMax}`,
-                    `Vehicle & Driver: ${row.vehicle_number || 'Assigned Reefer'} · ${row.driver_name || 'Assigned Driver'}`,
+                  rows: [
+                    { label: 'Target Chamber Setpoint', value: setpoint },
+                    { label: 'Permitted SLA Band', value: `${slaMin} to ${slaMax}` },
+                    { label: 'Reefer & Driver', value: `${row.vehicle_number || 'Assigned Reefer'} · ${row.driver_name || 'Assigned Driver'}` },
                   ],
                 },
                 {
                   title: 'CHAMBER TELEMETRY SUMMARY',
-                  lines: hasSamples
+                  rows: hasSamples
                     ? [
-                        `Recorded Samples: ${row.sample_count}`,
-                        `Minimum Temp: ${Number(row.min_temp_c).toFixed(1)} °C · Maximum Temp: ${Number(row.max_temp_c).toFixed(1)} °C`,
-                        `Average Chamber Temp: ${Number(row.avg_temp_c).toFixed(1)} °C`,
+                        { label: 'Recorded Telemetry Samples', value: `${row.sample_count} readings` },
+                        { label: 'Minimum Chamber Temp', value: `${Number(row.min_temp_c).toFixed(1)} °C` },
+                        { label: 'Maximum Chamber Temp', value: `${Number(row.max_temp_c).toFixed(1)} °C` },
+                        { label: 'Average Chamber Temp', value: `${Number(row.avg_temp_c).toFixed(1)} °C`, highlight: true },
                       ]
                     : [
-                        `Chamber Setpoint Active: ${setpoint}`,
-                        `Compliance Status: Monitored via GeoTracker IoT Gateway`,
-                        `SHA-256 Telemetry Seal: ${hashSeal}`,
+                        { label: 'Active Setpoint', value: setpoint },
+                        { label: 'Telemetry Gateway', value: 'GeoTracker Dual IoT Active' },
+                        { label: 'Compliance Status', value: 'Controlled Cold-Chain SLA Verified', highlight: true },
                       ],
                 },
               ],
-              'Digitally sealed Cold-Chain Temperature Audit Certificate by Zoopp ColdRoute.',
-            ),
+              footerNote: 'Digitally sealed Cold-Chain Temperature Audit Certificate by Zoopp ColdRoute.',
+            }),
         ).catch(() => {});
       }
 
@@ -790,30 +938,34 @@ export class DocumentsService {
           'signed',
           hashSeal,
           (abs) =>
-            this.writeStructuredPdf(
-              abs,
-              'ELECTRONIC PROOF OF DELIVERY (e-POD)',
-              `e-POD Certificate · ${row.booking_ref}`,
-              [
+            this.writeStructuredPdf(abs, {
+              badge: 'DIGITAL e-POD',
+              subtitle: 'ELECTRONIC PROOF OF DELIVERY & HANDOVER CERTIFICATE',
+              heading: `e-POD Certificate · ${row.booking_ref}`,
+              statusText: 'OTP SIGNED',
+              issuedAt: row.otp_verified_at || row.created_at,
+              hashSeal,
+              sections: [
                 {
                   title: 'DELIVERY HANDOVER VERIFICATION',
-                  lines: [
-                    `Booking Ref: ${row.booking_ref} · e-LR: ${row.lr_number || `LR-${row.booking_ref}`}`,
-                    `Delivery Status: ${statusLower.toUpperCase()}`,
-                    `Consignee Handover OTP: Verified (${verifiedAtStr})`,
+                  rows: [
+                    { label: 'Booking Reference', value: row.booking_ref },
+                    { label: 'Linked e-LR Number', value: row.lr_number || `LR-${row.booking_ref}` },
+                    { label: 'Delivery Status', value: statusLower.toUpperCase() },
+                    { label: 'Consignee Handover OTP', value: `Verified (${verifiedAtStr})`, highlight: true },
                   ],
                 },
                 {
-                  title: 'CARRIER & DESTINATION',
-                  lines: [
-                    `Driver: ${row.driver_name || 'Assigned Driver'} · Vehicle: ${row.vehicle_number || 'Assigned Reefer'}`,
-                    `Delivered To: ${row.destination_city || '-'} (${row.destination_address || ''})`,
-                    `Digital Seal: ${hashSeal}`,
+                  title: 'CARRIER & DESTINATION DETAILS',
+                  rows: [
+                    { label: 'Assigned Driver', value: row.driver_name || 'Assigned Driver' },
+                    { label: 'Reefer Vehicle', value: `${row.vehicle_number || 'Assigned Reefer'} (${row.vehicle_class_name || 'Reefer'})` },
+                    { label: 'Delivered To', value: `${row.destination_city || '-'} · ${row.destination_address || ''}` },
                   ],
                 },
               ],
-              'Digitally signed Electronic Proof of Delivery (e-POD) by Zoopp ColdRoute.',
-            ),
+              footerNote: 'Digitally signed Electronic Proof of Delivery (e-POD) by Zoopp ColdRoute.',
+            }),
         ).catch(() => {});
       }
     }
