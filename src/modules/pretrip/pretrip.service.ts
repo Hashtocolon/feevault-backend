@@ -27,7 +27,8 @@ export class PretripService {
       const assignmentResult = await client.query(
         `SELECT
            a.id,
-           a.assignment_status
+           a.assignment_status,
+           a.vehicle_id
          FROM fleet_trip_assignments a
          INNER JOIN driver_profiles dp
            ON dp.id = a.driver_id
@@ -130,6 +131,19 @@ export class PretripService {
         );
       }
 
+      let washoutCleared = false;
+      const assignedVehicleId = assignmentResult.rows[0]?.vehicle_id;
+      if (assignedVehicleId && checklist.compartmentSanitised) {
+        const clr = await client.query(
+          `UPDATE vehicles
+           SET needs_washout = false, updated_at = NOW()
+           WHERE id = $1 AND needs_washout = true
+           RETURNING id`,
+          [assignedVehicleId],
+        );
+        washoutCleared = clr.rows.length > 0;
+      }
+
       await client.query('COMMIT');
 
       return {
@@ -143,6 +157,7 @@ export class PretripService {
           nextStep: 'REEFER_PRECOOLING',
           inspectionId,
           photosUploaded: photos.length,
+          washoutCleared,
         },
       };
     } catch (error) {

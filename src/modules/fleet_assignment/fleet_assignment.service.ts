@@ -49,9 +49,9 @@ export class FleetAssignmentService {
         );
       }
 
-      // Verify vehicle
+      // Verify vehicle & check hygiene/washout state
       const vehicleResult = await client.query(
-        `SELECT id, registration_number
+        `SELECT id, registration_number, needs_washout, last_cargo_profile
          FROM vehicles
          WHERE id = $1`,
         [dto.vehicleId],
@@ -145,18 +145,27 @@ export class FleetAssignmentService {
         ],
       );
 
+      const assignedVehicle = vehicleResult.rows[0];
+      const washoutRequired = Boolean(assignedVehicle.needs_washout);
+      const washoutWarning = washoutRequired
+        ? 'Washout & sanitization required before loading: this vehicle carried non-veg, strong-odour, or allergen cargo on its previous trip. Pre-trip sanitization must be confirmed.'
+        : null;
+
       await client.query('COMMIT');
 
       return {
         success: true,
-        message:
-          'Trip assigned to driver. Push notification sent for confirmation.',
+        message: washoutRequired
+          ? 'Trip assigned to driver. Washout & sanitization required before loading.'
+          : 'Trip assigned to driver. Push notification sent for confirmation.',
         data: {
           tripId,
-          vehicleNumber:
-            vehicleResult.rows[0].registration_number,
+          vehicleNumber: assignedVehicle.registration_number,
           driverName: driverResult.rows[0].full_name,
           assignmentStatus: 'AWAITING_DRIVER_CONFIRMATION',
+          washoutRequired,
+          washoutWarning,
+          lastCargoProfile: assignedVehicle.last_cargo_profile || null,
         },
       };
     } catch (error) {

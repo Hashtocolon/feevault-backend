@@ -225,6 +225,58 @@ export class ConsigneeService {
       } catch (err) {}
     }
 
+    // Record last cargo profile & auto-flag washout if non-veg / strong-odour / allergens carried
+    try {
+      const cargoSummaryRes = await this.db.query(
+        `SELECT
+           b.assigned_vehicle_id,
+           b.booking_ref,
+           COALESCE(
+             bool_or(cl.dietary_flag::text IN ('non_vegetarian', 'halal')),
+             false
+           ) AS has_non_veg,
+           COALESCE(
+             bool_or(cc.is_strong_odour),
+             false
+           ) AS has_strong_odour,
+           COALESCE(
+             bool_or(COALESCE(array_length(cl.allergens, 1), 0) > 0),
+             false
+           ) AS has_allergens,
+           array_remove(array_agg(DISTINCT cl.dietary_flag::text), NULL) AS dietary_flags
+         FROM bookings b
+         LEFT JOIN cargo_lines cl ON cl.booking_id = b.id
+         LEFT JOIN cargo_categories cc ON cc.code = cl.category_code
+         WHERE b.id = $1
+         GROUP BY b.assigned_vehicle_id, b.booking_ref`,
+        [bookingId],
+      );
+
+      const cs = cargoSummaryRes.rows[0];
+      if (cs?.assigned_vehicle_id) {
+        const requiresWashout = Boolean(
+          cs.has_non_veg || cs.has_strong_odour || cs.has_allergens,
+        );
+        const profile = {
+          bookingId,
+          bookingRef: cs.booking_ref,
+          dietaryFlags: cs.dietary_flags || [],
+          hasNonVeg: Boolean(cs.has_non_veg),
+          hasStrongOdour: Boolean(cs.has_strong_odour),
+          hasAllergens: Boolean(cs.has_allergens),
+          completedAt: new Date().toISOString(),
+        };
+        await this.db.query(
+          `UPDATE vehicles
+           SET needs_washout = CASE WHEN $2 THEN true ELSE needs_washout END,
+               last_cargo_profile = $3::jsonb,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [cs.assigned_vehicle_id, requiresWashout, JSON.stringify(profile)],
+        );
+      }
+    } catch (_) {}
+
     let escalationTicketCode: string | null = null;
     if (finalStatus === 'delivery_rejected') {
       try {
