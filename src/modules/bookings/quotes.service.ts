@@ -90,10 +90,12 @@ export class QuotesService {
 
     const km = Number(svc.estimatedDistanceKm);
     const rate = vr.rows[0];
-    const base = Math.max(
+    const spotBase = Math.max(
       Number(rate.min_fare_minor),
       Math.round(Number(rate.base_fee_minor) + Number(rate.per_km_minor) * km),
     );
+    const isDedicated = hiringModel === 'dedicated_vehicle';
+    const base = isDedicated ? Math.round(spotBase * 1.25) : spotBase;
     const reefer = Math.round(Number(tb.rows[0].surcharge_per_km_minor) * km);
     const precool = Math.round(need('precooling_iot_fee_minor'));
     const tolls = Math.round(need('toll_per_km_minor') * km);
@@ -102,7 +104,13 @@ export class QuotesService {
     const total = base + reefer + precool + tolls + gst;
 
     const lineItems = [
-      { code: 'base', label: `Base FTL Freight (~${km} km)`, amountMinor: base },
+      {
+        code: 'base',
+        label: isDedicated
+          ? `Dedicated FTL Reserve (~${km} km)`
+          : `Base FTL Freight (~${km} km)`,
+        amountMinor: base,
+      },
       { code: 'reefer', label: `Reefer Cooling Surcharge (${bandName})`, amountMinor: reefer },
       { code: 'precooling', label: 'Pre-Cooling & Dual IoT Hardware Fee', amountMinor: precool },
       { code: 'tolls', label: 'FASTag Tolls (estimated, pass-through)', amountMinor: tolls },
