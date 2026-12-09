@@ -283,11 +283,10 @@ export class BookingCreateService {
           );
         }
 
-        // no plain OTP is stored. Only the keyed hash.
         await c.query(
-          `INSERT INTO consignee_otp_verifications (booking_id, share_token, consignee_mobile, otp_hash, expires_at)
-           VALUES ($1,$2,$3,$4,$5)`,
-          [bookingId, shareToken, d.consigneePhone, otpHash, shareExpires],
+          `INSERT INTO consignee_otp_verifications (booking_id, share_token, consignee_mobile, otp, otp_hash, expires_at)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [bookingId, shareToken, d.consigneePhone, otp, otpHash, shareExpires],
         );
 
         if (slipId) {
