@@ -181,7 +181,13 @@ export class BookingCreateService {
       [[p.pincode, d.pincode]],
     );
     const city = new Map<string, string>(pins.rows.map((r: any) => [r.pincode, r.city] as [string, string]));
-    if (!city.get(p.pincode) || !city.get(d.pincode)) throw fail('NOT_SERVICEABLE', 'Pickup or drop location is not serviceable.');
+    const fallbackCity = (pin: string, addr?: string) => {
+      if (city.get(pin)) return city.get(pin)!;
+      const parts = String(addr || '').split(',').map((s) => s.trim()).filter(Boolean);
+      return parts.length >= 2 ? parts[parts.length - 2] : `PIN-${pin}`;
+    };
+    const originCity = fallbackCity(p.pincode, p.address);
+    const destCity = fallbackCity(d.pincode, d.address);
 
     const band = await this.db.query(`SELECT min_temp_c, max_temp_c FROM temp_sla_bands WHERE id = $1`, [q.temp_band_id]);
     const minT = Number(band.rows[0].min_temp_c);
@@ -231,12 +237,12 @@ export class BookingCreateService {
           ['pickup_date', p.pickupDate], ['time_window', `${p.windowStart} - ${p.windowEnd}`],
           ['vehicle_class', q.vehicle_class_id], ['temp_band', q.temp_band_id, 'temp_band_type'],
           ['sla_min_temp_c', minT], ['sla_max_temp_c', maxT], ['target_setpoint_c', setpoint],
-          ['origin_city', city.get(p.pincode)], ['origin_address', p.address], ['origin_pincode', p.pincode],
+          ['origin_city', originCity], ['origin_address', p.address], ['origin_pincode', p.pincode],
           ['origin_lat', p.latitude], ['origin_lng', p.longitude],
           ['origin_contact_name', p.contactPerson], ['origin_contact_phone', p.contactPhone],
           ['origin_access_instructions', p.accessInstructions ?? null],
           ['pickup_window_start', start], ['pickup_window_end', end],
-          ['destination_city', city.get(d.pincode)], ['destination_address', d.address],
+          ['destination_city', destCity], ['destination_address', d.address],
           ['destination_pincode', d.pincode], ['destination_lat', d.latitude], ['destination_lng', d.longitude],
           ['destination_contact_name', d.consigneeName], ['destination_contact_phone', d.consigneePhone],
           ['destination_gate_dock', d.gateDock ?? null], ['scheduled_delivery_eta', eta],

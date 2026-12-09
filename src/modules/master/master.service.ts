@@ -3,6 +3,75 @@ import { DatabaseService } from '../../database/database.service';
 
 const PINCODE_RE = /^\d{6}$/;
 
+const PIN_REGION_MAP: Record<string, { city: string; state: string }> = {
+  '11': { city: 'New Delhi', state: 'Delhi' },
+  '12': { city: 'Gurugram', state: 'Haryana' },
+  '13': { city: 'Ambala', state: 'Haryana' },
+  '14': { city: 'Ludhiana', state: 'Punjab' },
+  '15': { city: 'Amritsar', state: 'Punjab' },
+  '16': { city: 'Chandigarh', state: 'Chandigarh' },
+  '20': { city: 'Noida', state: 'Uttar Pradesh' },
+  '22': { city: 'Lucknow', state: 'Uttar Pradesh' },
+  '24': { city: 'Bareilly', state: 'Uttar Pradesh' },
+  '28': { city: 'Agra', state: 'Uttar Pradesh' },
+  '30': { city: 'Jaipur', state: 'Rajasthan' },
+  '31': { city: 'Udaipur', state: 'Rajasthan' },
+  '32': { city: 'Kota', state: 'Rajasthan' },
+  '34': { city: 'Jodhpur', state: 'Rajasthan' },
+  '38': { city: 'Ahmedabad', state: 'Gujarat' },
+  '39': { city: 'Surat', state: 'Gujarat' },
+  '40': { city: 'Mumbai', state: 'Maharashtra' },
+  '41': { city: 'Pune', state: 'Maharashtra' },
+  '42': { city: 'Thane', state: 'Maharashtra' },
+  '44': { city: 'Nagpur', state: 'Maharashtra' },
+  '45': { city: 'Indore', state: 'Madhya Pradesh' },
+  '46': { city: 'Bhopal', state: 'Madhya Pradesh' },
+  '50': { city: 'Hyderabad', state: 'Telangana' },
+  '51': { city: 'Tirupati', state: 'Andhra Pradesh' },
+  '52': { city: 'Vijayawada', state: 'Andhra Pradesh' },
+  '53': { city: 'Visakhapatnam', state: 'Andhra Pradesh' },
+  '56': { city: 'Bengaluru', state: 'Karnataka' },
+  '57': { city: 'Udupi / Mangaluru', state: 'Karnataka' },
+  '58': { city: 'Hubballi', state: 'Karnataka' },
+  '59': { city: 'Belagavi', state: 'Karnataka' },
+  '60': { city: 'Chennai', state: 'Tamil Nadu' },
+  '62': { city: 'Madurai', state: 'Tamil Nadu' },
+  '64': { city: 'Coimbatore', state: 'Tamil Nadu' },
+  '67': { city: 'Kozhikode', state: 'Kerala' },
+  '68': { city: 'Kochi', state: 'Kerala' },
+  '69': { city: 'Thiruvananthapuram', state: 'Kerala' },
+  '70': { city: 'Kolkata', state: 'West Bengal' },
+  '75': { city: 'Bhubaneswar', state: 'Odisha' },
+  '78': { city: 'Guwahati', state: 'Assam' },
+  '80': { city: 'Patna', state: 'Bihar' },
+  '83': { city: 'Ranchi', state: 'Jharkhand' },
+};
+
+function resolveIndianPincodeRegion(pincode: string): { city: string; state: string } {
+  const prefix2 = pincode.slice(0, 2);
+  if (PIN_REGION_MAP[prefix2]) return PIN_REGION_MAP[prefix2];
+  const zone = pincode[0];
+  const zoneDefaults: Record<string, { city: string; state: string }> = {
+    '1': { city: 'Delhi NCR', state: 'Delhi' },
+    '2': { city: 'Lucknow', state: 'Uttar Pradesh' },
+    '3': { city: 'Ahmedabad', state: 'Gujarat' },
+    '4': { city: 'Mumbai', state: 'Maharashtra' },
+    '5': { city: 'Bengaluru', state: 'Karnataka' },
+    '6': { city: 'Chennai', state: 'Tamil Nadu' },
+    '7': { city: 'Kolkata', state: 'West Bengal' },
+    '8': { city: 'Patna', state: 'Bihar' },
+  };
+  return zoneDefaults[zone] ?? { city: `Zone-${prefix2}`, state: 'India' };
+}
+
+function estimateDistanceKmByPincode(originPin: string, destPin: string): number {
+  if (originPin === destPin) return 35;
+  if (originPin.slice(0, 3) === destPin.slice(0, 3)) return 65;
+  if (originPin.slice(0, 2) === destPin.slice(0, 2)) return 190;
+  if (originPin[0] === destPin[0]) return 420;
+  return 850;
+}
+
 function parseTempRange(text?: string | null): { min: number; max: number } | null {
   if (!text) return null;
   const m = text.match(/(-?\d+(?:\.\d+)?)\s*°?\s*C?\s*to\s*\+?(-?\d+(?:\.\d+)?)/i);
@@ -94,35 +163,40 @@ export class MasterService {
       find(originPincode),
       find(destinationPincode),
     ]);
-    const o = origin.rows[0];
-    const d = destination.rows[0];
+    const oRow = origin.rows[0];
+    const dRow = destination.rows[0];
 
-    if (!o?.is_active) {
+    if (oRow && oRow.is_active === false) {
       return { isServiceable: false, reason: 'Pickup location is not serviceable' };
     }
-    if (!d?.is_active) {
+    if (dRow && dRow.is_active === false) {
       return { isServiceable: false, reason: 'Drop location is not serviceable' };
     }
+
+    const o = oRow ?? resolveIndianPincodeRegion(originPincode);
+    const d = dRow ?? resolveIndianPincodeRegion(destinationPincode);
 
     const corridor = await this.db.query(
       `SELECT name, distance_km, transit_hours FROM service_corridors
        WHERE is_active = true AND origin_city = $1 AND destination_city = $2`,
       [o.city, d.city],
     );
-    if (!corridor.rows.length) {
-      return {
-        isServiceable: false,
-        reason: 'No reefer fleet currently available on this corridor.',
-      };
-    }
     const c = corridor.rows[0];
+    const estimatedDistanceKm = c
+      ? Number(c.distance_km)
+      : estimateDistanceKmByPincode(originPincode, destinationPincode);
+    const estimatedTransitHours = c
+      ? Number(c.transit_hours)
+      : Math.max(2, Math.round(estimatedDistanceKm / 42));
+    const corridorName = c ? c.name : `${o.city} – ${d.city} Cold Corridor`;
+
     const { vehicleClasses } = await this.getVehicleClasses();
 
     return {
       isServiceable: true,
-      corridorName: c.name,
-      estimatedDistanceKm: Number(c.distance_km),
-      estimatedTransitHours: Number(c.transit_hours),
+      corridorName,
+      estimatedDistanceKm,
+      estimatedTransitHours,
       origin: { city: o.city, state: o.state },
       destination: { city: d.city, state: d.state },
       availableVehicleClasses: vehicleClasses,

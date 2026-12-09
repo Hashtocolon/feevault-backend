@@ -56,18 +56,39 @@ export class DispatchService {
   async startDispatch(bookingId: string) {
     console.log('startDispatch called for', bookingId);
     const b = (await this.db.query(
-      `SELECT booking_ref, vehicle_class, sla_min_temp_c, sla_max_temp_c FROM bookings WHERE id = $1`,
+      `SELECT booking_ref, vehicle_class, sla_min_temp_c, sla_max_temp_c,
+              origin_address, destination_address, fare_total_minor, target_setpoint_c
+       FROM bookings WHERE id = $1`,
       [bookingId],
     )).rows[0];
+    if (!b) return;
 
-    const eligible = (await this.db.query(
-      `SELECT count(*)::int AS n
-       FROM drivers d JOIN vehicles v ON v.id = d.assigned_vehicle_id
-       WHERE d.is_active AND d.duty_status = 'online'
-         AND v.is_active AND v.vehicle_class = $1
-         AND v.min_temp_c <= $2 AND v.max_temp_c >= $3`,
+    // Select ONE best eligible online driver so the booking request goes to one driver only
+    const driverRes = await this.db.query(
+      `SELECT d.id AS driver_id, d.user_id AS driver_user_id, v.id AS vehicle_id, v.fleet_id
+       FROM drivers d
+       JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.is_active = true
+         AND d.duty_status = 'online'
+         AND v.is_active = true
+         AND v.vehicle_class = $1
+         AND v.min_temp_c <= $2
+         AND v.max_temp_c >= $3
+         AND NOT EXISTS (
+           SELECT 1 FROM driver_dispatch_offers o
+           WHERE o.driver_user_id = d.user_id
+             AND o.status = 'OFFERED'
+             AND o.expires_at > NOW()
+         )
+       ORDER BY COALESCE(v.needs_washout, false) ASC,
+                COALESCE(d.average_rating, 5) DESC,
+                d.created_at ASC
+       LIMIT 1`,
       [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c],
-    )).rows[0].n;
+    );
+
+    const targetDriver = driverRes.rows[0] || null;
+    const eligible = targetDriver ? 1 : 0;
 
     await this.db.query(
       `INSERT INTO booking_dispatch_waves
@@ -77,7 +98,38 @@ export class DispatchService {
        WHERE NOT EXISTS (SELECT 1 FROM booking_dispatch_waves WHERE booking_id = $1)`,
       [bookingId, b.booking_ref, WAVE_SECONDS, eligible],
     );
-    // TODO (driver app): insert driver_dispatch_offers rows for the eligible drivers here.
+
+    if (targetDriver) {
+      const fareInr = Math.round(Number(b.fare_total_minor || 0) / 100);
+      await this.db.query(
+        `INSERT INTO driver_dispatch_offers
+           (id, trip_id, trip_ref, booking_id, booking_ref, driver_id, driver_user_id, user_id,
+            vehicle_id, fleet_id, status, offer_status, wave_number, expires_in_seconds,
+            offer_expires_at, expires_at, fare_inr, offer_amount_inr, reefer_temp_setpoint,
+            pickup_address, drop_address, created_at, updated_at)
+         SELECT gen_random_uuid(), $1, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
+                $5::uuid, $6::uuid, 'OFFERED', 'OFFERED', 1, $7::int,
+                NOW() + ($7 || ' seconds')::interval, NOW() + ($7 || ' seconds')::interval,
+                $8, $8, $9, $10, $11, NOW(), NOW()
+         WHERE NOT EXISTS (
+           SELECT 1 FROM driver_dispatch_offers
+           WHERE booking_id = $1::uuid AND status IN ('OFFERED', 'ACCEPTED')
+         )`,
+        [
+          bookingId,
+          b.booking_ref,
+          targetDriver.driver_id,
+          targetDriver.driver_user_id,
+          targetDriver.vehicle_id,
+          targetDriver.fleet_id || null,
+          WAVE_SECONDS,
+          fareInr,
+          b.target_setpoint_c ?? null,
+          b.origin_address || null,
+          b.destination_address || null,
+        ],
+      );
+    }
   }
 
   async status(bookingId: string, userId: string) {
@@ -1922,13 +1974,13 @@ t.handover_notes
 
     const handoverDetail = handoverCompleted
       ? row.handover_notes ||
-        (bStatus === 'disputed'
-          ? 'Issue / Claim reported by receiver'
-          : bStatus === 'delivery_rejected'
-            ? 'Delivery rejected at dock'
-            : row.otp_verified
-              ? 'Consignee 4-digit OTP verified'
-              : 'Delivered & signed off')
+      (bStatus === 'disputed'
+        ? 'Issue / Claim reported by receiver'
+        : bStatus === 'delivery_rejected'
+          ? 'Delivery rejected at dock'
+          : row.otp_verified
+            ? 'Consignee 4-digit OTP verified'
+            : 'Delivered & signed off')
       : 'Consignee 4-digit OTP required for sign off';
 
     return {
