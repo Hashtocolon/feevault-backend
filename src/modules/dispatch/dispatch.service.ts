@@ -901,7 +901,7 @@ export class DispatchService {
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
       const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
       const straightKm = 6371 * c;
-      distanceRemainingKm = Math.round(straightKm * 1.18 * 10) / 10;
+      distanceRemainingKm = Math.round(straightKm * 1.32 * 10) / 10;
     }
 
     return {

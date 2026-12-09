@@ -220,7 +220,7 @@ export class DashboardService {
                     Number(row.origin_lng),
                     Number(row.destination_lat),
                     Number(row.destination_lng),
-                  ) * 1.18,
+                  ) * 1.32,
                 )
               : null;
         const distanceRemainingKm =
@@ -236,7 +236,7 @@ export class DashboardService {
                     Number(row.live_lng),
                     Number(row.destination_lat),
                     Number(row.destination_lng),
-                  ) * 1.18,
+                  ) * 1.32,
                 ),
               )
             : totalDistKm;
