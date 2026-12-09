@@ -22,7 +22,7 @@ import {
 import { DatabaseService } from '../../database/database.service';
 import * as crypto from 'crypto';
 
-const WAVE_SECONDS = 90;
+const WAVE_SECONDS = 120;
 const OPS_PHONE = '+91 1800 266 3768';
 
 const maskPhone = (p?: string | null) =>
@@ -284,6 +284,116 @@ export class DispatchService {
       queuePriority: 'high',
       opsDeskContact: OPS_PHONE,
       message: 'Booking forwarded to the 24/7 Ops Desk. A fleet coordinator will assign a reefer within 15 minutes.',
+    };
+  }
+
+  async retryDispatch(bookingId: string, userId: string) {
+    const b = await this.own(bookingId, userId);
+    if (b.status !== 'searching' || b.payment_status !== 'paid') {
+      throw new ConflictException({
+        code: 'RETRY_NOT_ALLOWED',
+        message: 'Only a paid booking that is still searching can retry dispatch.',
+      });
+    }
+
+    // Expire any timed-out active offer for this booking before offering to the next driver
+    await this.db.query(
+      `UPDATE driver_dispatch_offers
+       SET status = 'EXPIRED', offer_status = 'EXPIRED', updated_at = NOW()
+       WHERE booking_id = $1::uuid AND status = 'OFFERED'`,
+      [bookingId],
+    );
+
+    const waveRes = await this.db.query(
+      `SELECT COALESCE(MAX(current_wave), 1)::int AS max_wave FROM booking_dispatch_waves WHERE booking_id = $1`,
+      [bookingId],
+    );
+    const nextWave = Number(waveRes.rows[0]?.max_wave || 1) + 1;
+
+    // Pick ONE next eligible online driver who was not already offered this booking
+    const driverRes = await this.db.query(
+      `SELECT d.id AS driver_id, d.user_id AS driver_user_id, v.id AS vehicle_id, v.fleet_id
+       FROM drivers d
+       JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.is_active = true
+         AND d.duty_status = 'online'
+         AND v.is_active = true
+         AND v.vehicle_class = $1
+         AND v.min_temp_c <= $2
+         AND v.max_temp_c >= $3
+         AND NOT EXISTS (
+           SELECT 1 FROM driver_dispatch_offers prev
+           WHERE prev.booking_id = $4::uuid
+             AND prev.driver_user_id = d.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM driver_dispatch_offers active_o
+           WHERE active_o.driver_user_id = d.user_id
+             AND active_o.status = 'OFFERED'
+             AND active_o.expires_at > NOW()
+         )
+       ORDER BY COALESCE(v.needs_washout, false) ASC,
+                COALESCE(d.average_rating, 5) DESC,
+                d.created_at ASC
+       LIMIT 1`,
+      [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c, bookingId],
+    );
+
+    const targetDriver = driverRes.rows[0] || null;
+    const eligible = targetDriver ? 1 : 0;
+
+    await this.db.query(
+      `UPDATE booking_dispatch_waves
+       SET status = 'expired'
+       WHERE booking_id = $1 AND status = 'active'`,
+      [bookingId],
+    );
+
+    await this.db.query(
+      `INSERT INTO booking_dispatch_waves
+         (booking_id, booking_ref, current_wave, wave_started_at, wave_expires_at,
+          wave_timeout_seconds, eligible_drivers_count, status)
+       VALUES ($1, $2, $3, NOW(), NOW() + ($4 || ' seconds')::interval, $4::int, $5, 'active')`,
+      [bookingId, b.booking_ref, nextWave, WAVE_SECONDS, eligible],
+    );
+
+    if (targetDriver) {
+      const fareInr = Math.round(Number(b.fare_total_minor || 0) / 100);
+      await this.db.query(
+        `INSERT INTO driver_dispatch_offers
+           (id, trip_id, trip_ref, booking_id, booking_ref, driver_id, driver_user_id, user_id,
+            vehicle_id, fleet_id, status, offer_status, wave_number, expires_in_seconds,
+            offer_expires_at, expires_at, fare_inr, offer_amount_inr, reefer_temp_setpoint,
+            pickup_address, drop_address, created_at, updated_at)
+         VALUES
+           (gen_random_uuid(), $1, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
+            $5::uuid, $6::uuid, 'OFFERED', 'OFFERED', $7::int, $8::int,
+            NOW() + ($8 || ' seconds')::interval, NOW() + ($8 || ' seconds')::interval,
+            $9, $9, $10, $11, $12, NOW(), NOW())`,
+        [
+          bookingId,
+          b.booking_ref,
+          targetDriver.driver_id,
+          targetDriver.driver_user_id,
+          targetDriver.vehicle_id,
+          targetDriver.fleet_id || null,
+          nextWave,
+          WAVE_SECONDS,
+          fareInr,
+          b.target_setpoint_c ?? null,
+          b.origin_address || null,
+          b.destination_address || null,
+        ],
+      );
+    }
+
+    return {
+      bookingId,
+      status: 'searching',
+      currentWave: nextWave,
+      timeRemainingSeconds: WAVE_SECONDS,
+      eligibleDriversCount: eligible,
+      canEscalate: false,
     };
   }
 

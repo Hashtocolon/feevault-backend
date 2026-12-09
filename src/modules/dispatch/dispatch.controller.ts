@@ -39,6 +39,15 @@ export class DispatchController {
     return this.dispatchService.escalate(bookingId, userId, (dto as any).note ?? (dto as any).notes);
   }
 
+  @Post(':bookingId/dispatch/retry')
+  @HttpCode(200)
+  retryDispatch(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.dispatchService.retryDispatch(bookingId, userId);
+  }
+
 
   @UseGuards(JwtAuthGuard)
   @Get(':bookingId/confirmation')
