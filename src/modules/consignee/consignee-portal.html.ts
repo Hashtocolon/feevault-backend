@@ -359,6 +359,22 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
         });
       }
 
+      function showPortalClosed(title, subtitle) {
+        var wrap = document.querySelector('.wrap');
+        if (wrap) {
+          wrap.innerHTML =
+            '<div class="card" style="text-align:center;padding:32px 20px;margin-top:24px;">' +
+            '<div style="width:56px;height:56px;border-radius:28px;background:#D1FAE5;color:#059669;font-size:28px;font-weight:900;line-height:56px;margin:0 auto 14px;">✓</div>' +
+            '<h2 style="font-size:19px;font-weight:900;color:#0F172A;margin-bottom:8px;">' + title + '</h2>' +
+            '<p style="font-size:13px;color:#64748B;line-height:1.5;margin-bottom:18px;">' + subtitle + '</p>' +
+            '<button type="button" onclick="window.close()" class="submit-full" style="background:#6F03A6;">Close Window</button>' +
+            '</div>';
+        }
+        setTimeout(function () {
+          try { window.close(); } catch (e) {}
+        }, 1200);
+      }
+
       var submitRatingBtn = document.getElementById('submitRatingBtn');
       if (submitRatingBtn) {
         submitRatingBtn.addEventListener('click', async function () {
@@ -385,8 +401,10 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
             });
             var j = await r.json();
             if (!r.ok) throw new Error(j.message || 'Could not submit rating');
-            rMsg.style.color = '#059669';
-            rMsg.textContent = 'Rating saved ✓ · Handover complete (this link is now closed).';
+            showPortalClosed(
+              'Rating Saved · Link Closed ✓',
+              'Thank you for rating your delivery. This handover link is now closed and can no longer be used.'
+            );
           } catch (e) {
             rMsg.style.color = '#DC2626';
             rMsg.textContent = e.message || 'Rating submission failed.';
@@ -430,8 +448,10 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
             });
             var j = await r.json();
             if (!r.ok) throw new Error(j.message || 'Could not submit claim');
-            cMsg.style.color = '#059669';
-            cMsg.textContent = j.message || 'Claim submitted successfully ✓';
+            showPortalClosed(
+              'Claim Submitted · Link Closed ✓',
+              j.message || 'Your claim has been submitted for Operations review. This handover link is now closed.'
+            );
           } catch (e) {
             cMsg.style.color = '#DC2626';
             cMsg.textContent = e.message || 'Claim submission failed.';
