@@ -64,6 +64,17 @@ function resolveIndianPincodeRegion(pincode: string): { city: string; state: str
   return zoneDefaults[zone] ?? { city: `Zone-${prefix2}`, state: 'India' };
 }
 
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 function estimateDistanceKmByPincode(originPin: string, destPin: string): number {
   if (originPin === destPin) return 35;
   if (originPin.slice(0, 3) === destPin.slice(0, 3)) return 65;
@@ -146,12 +157,32 @@ export class MasterService {
     originPincode: string,
     destinationPincode: string,
     serviceType = 'FTL',
+    originLat?: number,
+    originLng?: number,
+    destinationLat?: number,
+    destinationLng?: number,
   ) {
     if (!PINCODE_RE.test(originPincode ?? '') || !PINCODE_RE.test(destinationPincode ?? '')) {
       throw new BadRequestException('Enter valid 6-digit pincodes');
     }
     if (serviceType !== 'FTL') {
       throw new BadRequestException('Only FTL is supported');
+    }
+
+    const hasCoords =
+      Number.isFinite(originLat) &&
+      Number.isFinite(originLng) &&
+      Number.isFinite(destinationLat) &&
+      Number.isFinite(destinationLng);
+
+    if (hasCoords) {
+      const straightKm = haversineKm(originLat!, originLng!, destinationLat!, destinationLng!);
+      if (straightKm < 0.5) {
+        return {
+          isServiceable: false,
+          reason: 'Pickup and drop location cannot be the same. Please select a different delivery point.',
+        };
+      }
     }
 
     const find = (p: string) =>
@@ -182,12 +213,16 @@ export class MasterService {
       [o.city, d.city],
     );
     const c = corridor.rows[0];
-    const estimatedDistanceKm = c
-      ? Number(c.distance_km)
-      : estimateDistanceKmByPincode(originPincode, destinationPincode);
-    const estimatedTransitHours = c
-      ? Number(c.transit_hours)
-      : Math.max(2, Math.round(estimatedDistanceKm / 42));
+    const coordRoadKm = hasCoords
+      ? Math.max(2, Math.round(haversineKm(originLat!, originLng!, destinationLat!, destinationLng!) * 1.32))
+      : null;
+    const estimatedDistanceKm =
+      coordRoadKm ??
+      (c ? Number(c.distance_km) : estimateDistanceKmByPincode(originPincode, destinationPincode));
+    const estimatedTransitHours =
+      c && !coordRoadKm
+        ? Number(c.transit_hours)
+        : Math.max(2, Math.round(estimatedDistanceKm / 42));
     const corridorName = c ? c.name : `${o.city} – ${d.city} Cold Corridor`;
 
     const { vehicleClasses } = await this.getVehicleClasses();

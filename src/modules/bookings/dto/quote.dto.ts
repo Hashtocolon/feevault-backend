@@ -27,4 +27,16 @@ export class GenerateQuoteDto {
 
   @IsOptional() @IsUUID()
   contractId?: string;
+
+  @IsOptional() @IsNumber()
+  originLat?: number;
+
+  @IsOptional() @IsNumber()
+  originLng?: number;
+
+  @IsOptional() @IsNumber()
+  destinationLat?: number;
+
+  @IsOptional() @IsNumber()
+  destinationLng?: number;
 }

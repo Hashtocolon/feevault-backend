@@ -23,8 +23,20 @@ getCargoCategories() {
     @Query('originPincode') originPincode: string,
     @Query('destinationPincode') destinationPincode: string,
     @Query('serviceType') serviceType = 'FTL',
+    @Query('originLat') originLat?: string,
+    @Query('originLng') originLng?: string,
+    @Query('destinationLat') destinationLat?: string,
+    @Query('destinationLng') destinationLng?: string,
   ) {
-    return this.masterService.checkServiceability(originPincode, destinationPincode, serviceType);
+    return this.masterService.checkServiceability(
+      originPincode,
+      destinationPincode,
+      serviceType,
+      originLat != null ? Number(originLat) : undefined,
+      originLng != null ? Number(originLng) : undefined,
+      destinationLat != null ? Number(destinationLat) : undefined,
+      destinationLng != null ? Number(destinationLng) : undefined,
+    );
   }
 
   @Get('vehicle-classes')

@@ -26,7 +26,15 @@ export class QuotesService {
     const hiringModel = dto.hiringModel ?? 'on_call';
 
     // route, truck, temperature and weight are checked here again, on the server
-    const svc: any = await this.master.checkServiceability(dto.originPincode, dto.destinationPincode, 'FTL');
+    const svc: any = await this.master.checkServiceability(
+      dto.originPincode,
+      dto.destinationPincode,
+      'FTL',
+      dto.originLat,
+      dto.originLng,
+      dto.destinationLat,
+      dto.destinationLng,
+    );
     if (!svc.isServiceable) throw bad('NOT_SERVICEABLE', svc.reason);
 
     const truck = (svc.availableVehicleClasses as any[]).find((v) => v.id === dto.vehicleClassId);
