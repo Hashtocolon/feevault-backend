@@ -1013,4 +1013,184 @@ export class DashboardService {
     }
   }
 
+  async getCustomerNotifications(userId: string) {
+    if (!userId) {
+      return { unreadCount: 0, notifications: [] };
+    }
+
+    const [bookingsRes, excursionsRes, claimsRes] = await Promise.all([
+      this.db.query(
+        `SELECT
+           b.id,
+           b.booking_ref,
+           b.status::text AS status,
+           b.payment_status::text AS payment_status,
+           b.fare_total_minor,
+           b.origin_city,
+           b.destination_city,
+           b.is_precooling_passed,
+           b.precooling_verified_at,
+           b.assigned_driver_id,
+           b.created_at,
+           b.updated_at,
+           d.full_name AS driver_name,
+           v.registration_number AS vehicle_number,
+           cov.is_verified AS otp_verified,
+           cov.verified_at AS otp_verified_at
+         FROM bookings b
+         LEFT JOIN drivers d ON d.id = b.assigned_driver_id
+         LEFT JOIN vehicles v ON v.id = b.assigned_vehicle_id
+         LEFT JOIN consignee_otp_verifications cov ON cov.booking_id = b.id
+         WHERE (
+           b.user_id = $1::uuid
+           OR b.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid)
+         )
+         ORDER BY b.created_at DESC
+         LIMIT 25`,
+        [userId],
+      ),
+      this.db.query(
+        `SELECT
+           ts.id,
+           ts.booking_id,
+           ts.chamber_temp_c,
+           ts.recorded_at,
+           b.booking_ref,
+           b.sla_min_temp_c,
+           b.sla_max_temp_c
+         FROM telematics_snapshots ts
+         JOIN bookings b ON b.id = ts.booking_id
+         WHERE (
+           b.user_id = $1::uuid
+           OR b.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid)
+         )
+         AND b.sla_min_temp_c IS NOT NULL
+         AND b.sla_max_temp_c IS NOT NULL
+         AND (ts.chamber_temp_c < b.sla_min_temp_c OR ts.chamber_temp_c > b.sla_max_temp_c)
+         ORDER BY ts.recorded_at DESC
+         LIMIT 10`,
+        [userId],
+      ),
+      this.db.query(
+        `SELECT
+           c.id,
+           c.claim_ref,
+           c.status::text AS status,
+           c.claim_type::text AS claim_type,
+           c.created_at,
+           c.updated_at,
+           b.id AS booking_id,
+           b.booking_ref
+         FROM claims c
+         LEFT JOIN bookings b ON b.id = c.booking_id
+         WHERE c.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid)
+         ORDER BY c.created_at DESC
+         LIMIT 10`,
+        [userId],
+      ),
+    ]);
+
+    const items: any[] = [];
+
+    for (const b of bookingsRes.rows) {
+      const routeLabel = `${b.origin_city || 'Origin'} -> ${b.destination_city || 'Destination'}`;
+      const payStatus = String(b.payment_status || '').toLowerCase();
+      const bStatus = String(b.status || '').toLowerCase();
+      const fareInr =
+        b.fare_total_minor != null && Number(b.fare_total_minor) > 0
+          ? `₹${(Number(b.fare_total_minor) / 100).toLocaleString('en-IN')}`
+          : null;
+
+      if (payStatus === 'paid' || payStatus === 'captured' || !['draft', 'cancelled'].includes(bStatus)) {
+        items.push({
+          id: `pay-${b.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: payStatus === 'paid' || payStatus === 'captured' ? 'Payment Successful' : 'Booking Confirmed',
+          message: fareInr
+            ? `Payment of ${fareInr} confirmed for ${b.booking_ref} (${routeLabel}).`
+            : `Booking ${b.booking_ref} confirmed for ${routeLabel}.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.created_at,
+        });
+      }
+
+      if (b.assigned_driver_id && b.driver_name) {
+        items.push({
+          id: `drv-${b.id}`,
+          type: 'dispatch',
+          category: 'trips',
+          title: 'Driver & Reefer Assigned',
+          message: `${b.driver_name}${b.vehicle_number ? ` (${b.vehicle_number})` : ''} assigned to ${b.booking_ref}.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.precooling_verified_at || b.updated_at || b.created_at,
+        });
+      }
+
+      if (b.is_precooling_passed || ['in_transit', 'en_route', 'at_delivery'].includes(bStatus)) {
+        items.push({
+          id: `trn-${b.id}`,
+          type: 'transit',
+          category: 'trips',
+          title: 'Pre-Cooling Passed & In Transit',
+          message: `${b.booking_ref} cleared pre-cooling and is moving toward ${b.destination_city || 'delivery dock'}.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.precooling_verified_at || b.updated_at || b.created_at,
+        });
+      }
+
+      if (['delivered', 'completed'].includes(bStatus) || b.otp_verified) {
+        items.push({
+          id: `del-${b.id}`,
+          type: 'delivered',
+          category: 'trips',
+          title: 'Delivery Completed',
+          message: `${b.booking_ref} delivered at ${b.destination_city || 'destination'}${b.otp_verified ? ' (Consignee OTP Verified)' : ''}.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.otp_verified_at || b.updated_at || b.created_at,
+        });
+      }
+    }
+
+    for (const ex of excursionsRes.rows) {
+      items.push({
+        id: `exc-${ex.id}`,
+        type: 'excursion',
+        category: 'alerts',
+        title: 'Temperature Excursion Alert',
+        message: `Chamber temp hit ${Number(ex.chamber_temp_c).toFixed(1)}°C (SLA ${Number(ex.sla_min_temp_c)}°C to ${Number(ex.sla_max_temp_c)}°C) on ${ex.booking_ref}.`,
+        bookingId: ex.booking_id,
+        bookingRef: ex.booking_ref,
+        createdAt: ex.recorded_at,
+      });
+    }
+
+    for (const cl of claimsRes.rows) {
+      const st = String(cl.status || 'submitted').replace(/_/g, ' ').toUpperCase();
+      items.push({
+        id: `clm-${cl.id}`,
+        type: 'claim',
+        category: 'alerts',
+        title: `Claim ${st}`,
+        message: `Claim ${cl.claim_ref || ''} for ${cl.booking_ref || 'shipment'} is ${st.toLowerCase()}.`,
+        bookingId: cl.booking_id,
+        bookingRef: cl.booking_ref,
+        createdAt: cl.updated_at || cl.created_at,
+      });
+    }
+
+    items.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
+    return {
+      unreadCount: items.length,
+      notifications: items.slice(0, 40),
+    };
+  }
+
 }

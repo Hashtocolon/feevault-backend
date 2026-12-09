@@ -31,6 +31,12 @@ export class DashboardController {
     return this.dashboardService.getActiveShipments(userId);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('notifications')
+  async getNotifications(@CurrentUser('id') userId: string) {
+    return this.dashboardService.getCustomerNotifications(userId);
+  }
+
   // SCREEN 13 - API 1: Fetch Filtered Shipments
   @UseGuards(JwtAuthGuard)
   @Get('shipments')
