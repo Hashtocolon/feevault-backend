@@ -9,10 +9,13 @@ async function getWalletSummary(req, res) {
 
     // 1. Get all students linked to this parent
     const studentsRes = await db.query(
-      `SELECT s.id, s.name, s.status, sch.name AS school_name, sch.school_code, 
-              c.standard, COALESCE(c.annual_fee_paise, 6000000) AS target_fee_paise
+      `SELECT s.id, s.name, s.gender, s.date_of_birth, s.status,
+              COALESCE(sch.name, s.school_name, 'School Verification Pending') AS school_name, 
+              COALESCE(sch.school_code, '') AS school_code, 
+              COALESCE(c.standard, s.class_name, 'Not Assigned') AS standard,
+              COALESCE(c.annual_fee_paise, 6000000) AS target_fee_paise
        FROM students s
-       JOIN schools sch ON s.school_id = sch.id
+       LEFT JOIN schools sch ON s.school_id = sch.id
        LEFT JOIN classes c ON s.class_id = c.id
        WHERE s.parent_id = $1
        ORDER BY s.created_at ASC;`,

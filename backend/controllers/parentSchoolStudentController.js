@@ -13,7 +13,7 @@ async function lookupSchool(req, res) {
       const allSchools = await db.query(
         `SELECT id, school_code, name, city, state, address, academic_year_start, status
          FROM schools 
-         WHERE status != 'SUSPENDED'
+         WHERE status != 'SUSPENDED' AND COALESCE(auto_fetch_enabled, TRUE) = TRUE
          ORDER BY name ASC
          LIMIT 10;`
       );
@@ -42,7 +42,7 @@ async function lookupSchool(req, res) {
     const schoolRes = await db.query(
       `SELECT id, school_code, name, city, state, address, academic_year_start, status
        FROM schools 
-       WHERE (name ILIKE $1 OR school_code ILIKE $1) AND status != 'SUSPENDED'
+       WHERE (name ILIKE $1 OR school_code ILIKE $1) AND status != 'SUSPENDED' AND COALESCE(auto_fetch_enabled, TRUE) = TRUE
        ORDER BY name ASC
        LIMIT 10;`,
       [`%${term}%`]

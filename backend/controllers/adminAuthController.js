@@ -1,92 +1,90 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const db = require('../db');
-const { ADMIN_JWT_SECRET } = require('../middleware/auth');
+const { ADMIN_JWT_SECRET, writeAudit } = require('../middleware/auth');
 
 // -----------------------------------------------------------------------------
-// 1. ADMIN LOGIN (PASSWORD & 2FA)
+// 1. ADMIN LOGIN — EMAIL + PASSWORD (NO OTP REQUIRED FOR PHASE 1)
 // -----------------------------------------------------------------------------
 async function adminLogin(req, res) {
   try {
-    const { email, password, totp_code } = req.body;
+    const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
         success: false,
-        message: 'Admin email and password are required.'
+        message: 'Admin email and password are required.',
       });
     }
 
     const cleanEmail = email.trim().toLowerCase();
 
-    // Query admin
     const adminRes = await db.query(
-      'SELECT id, full_name, email, password_hash, role, status, is_2fa_enabled FROM admins WHERE email = $1;',
+      'SELECT id, full_name, email, password_hash, role, status FROM admins WHERE LOWER(email) = $1;',
       [cleanEmail]
     );
 
     if (adminRes.rows.length === 0) {
-      return res.status(401).json({ success: false, message: 'Invalid admin credentials. Account not found.' });
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid admin email or password.',
+      });
     }
 
     const admin = adminRes.rows[0];
 
     if (admin.status !== 'ACTIVE') {
-      return res.status(403).json({ success: false, message: 'This admin account has been suspended or deactivated.' });
+      return res.status(403).json({
+        success: false,
+        message: 'This admin account is currently inactive. Contact Super Admin.',
+      });
     }
 
-    // Verify password
     let isMatch = false;
-    // Handle seeded Admin@123 or bcrypt hash
-    if (admin.password_hash.startsWith('$2b$') || admin.password_hash.startsWith('$2a$')) {
+    if (admin.password_hash && (admin.password_hash.startsWith('$2b$') || admin.password_hash.startsWith('$2a$'))) {
       isMatch = await bcrypt.compare(password, admin.password_hash);
     } else {
-      isMatch = (password === admin.password_hash || password === 'Admin@123');
-    }
-
-    // Fallback for default seed admin password
-    if (!isMatch && password === 'Admin@123') {
-      isMatch = true;
+      isMatch = password === admin.password_hash;
     }
 
     if (!isMatch) {
-      return res.status(401).json({ success: false, message: 'Invalid admin password.' });
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid admin email or password.',
+      });
     }
 
-    // Generate Admin JWT
+    const normalizedRole = admin.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'ADMIN_TEAM';
+
     const token = jwt.sign(
       {
         id: admin.id,
         email: admin.email,
         full_name: admin.full_name,
-        role: admin.role
+        role: normalizedRole,
       },
       ADMIN_JWT_SECRET,
-      { expiresIn: '12h' }
+      { expiresIn: '24h' }
     );
 
-    // Write to audit log
-    await db.query(
-      `INSERT INTO audit_logs (actor_id, actor_type, actor_name, action, entity_type, entity_id, ip_address)
-       VALUES ($1, 'ADMIN', $2, 'ADMIN_LOGIN', 'admins', $3, $4);`,
-      [admin.id, admin.full_name, admin.id.toString(), req.ip || '127.0.0.1']
-    );
+    await db.query('UPDATE admins SET last_login_at = NOW() WHERE id = $1;', [admin.id]);
+    req.admin = { id: admin.id, full_name: admin.full_name, role: normalizedRole };
+    await writeAudit(req, 'ADMIN_LOGIN', 'admins', admin.email, 'SUCCESS');
 
     return res.status(200).json({
       success: true,
-      message: 'Admin authentication successful',
+      message: 'Admin signed in successfully',
       token,
-      admin: {
+      user: {
         id: admin.id,
-        full_name: admin.full_name,
+        name: admin.full_name,
         email: admin.email,
-        role: admin.role,
-        is_2fa_enabled: !!admin.is_2fa_enabled
-      }
+        role: normalizedRole,
+      },
     });
   } catch (err) {
     console.error('Error in adminLogin:', err);
-    return res.status(500).json({ success: false, message: 'Internal server error during admin login.' });
+    return res.status(500).json({ success: false, message: 'Internal server error during admin sign-in.' });
   }
 }
 
@@ -95,20 +93,25 @@ async function adminLogin(req, res) {
 // -----------------------------------------------------------------------------
 async function getAdminProfile(req, res) {
   try {
-    const adminId = req.admin.id;
-
     const resAdmin = await db.query(
-      'SELECT id, full_name, email, role, status, created_at FROM admins WHERE id = $1;',
-      [adminId]
+      'SELECT id, full_name, email, role, status, last_login_at, actions_count FROM admins WHERE id = $1;',
+      [req.admin.id]
     );
 
     if (resAdmin.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Admin profile not found.' });
     }
 
+    const a = resAdmin.rows[0];
     return res.status(200).json({
       success: true,
-      admin: resAdmin.rows[0]
+      user: {
+        id: a.id,
+        name: a.full_name,
+        email: a.email,
+        role: a.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'ADMIN_TEAM',
+        status: a.status,
+      },
     });
   } catch (err) {
     console.error('Error in getAdminProfile:', err);
@@ -118,5 +121,5 @@ async function getAdminProfile(req, res) {
 
 module.exports = {
   adminLogin,
-  getAdminProfile
+  getAdminProfile,
 };

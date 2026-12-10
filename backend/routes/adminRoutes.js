@@ -1,64 +1,71 @@
 const express = require('express');
 const router = express.Router();
 
-const { authenticateAdmin } = require('../middleware/auth');
+const { authenticateAdmin, requireSuperAdmin } = require('../middleware/auth');
 
-// Admin Controllers
-const adminAuthCtrl = require('../controllers/adminAuthController');
-const adminDashboardCtrl = require('../controllers/adminDashboardReconciliationController');
-const adminSchoolCtrl = require('../controllers/adminSchoolController');
-const adminParentCtrl = require('../controllers/adminParentController');
-const adminWithdrawalCtrl = require('../controllers/adminWithdrawalController');
-const adminDocumentsCtrl = require('../controllers/adminDocumentsController');
-const adminExceptionsCtrl = require('../controllers/adminExceptionsController');
+const authCtrl = require('../controllers/adminAuthController');
+const schoolCtrl = require('../controllers/adminSchoolController');
+const parentCtrl = require('../controllers/adminParentController');
+const treasuryCtrl = require('../controllers/adminTreasuryController');
+const opsCtrl = require('../controllers/adminOpsController');
 
-// -----------------------------------------------------------------------------
-// 1. ADMIN AUTHENTICATION
-// -----------------------------------------------------------------------------
-router.post('/auth/login', adminAuthCtrl.adminLogin);
-router.get('/auth/me', authenticateAdmin, adminAuthCtrl.getAdminProfile);
+// 1. ADMIN LOGIN (Email + Password, Direct JWT)
+router.post('/auth/login', authCtrl.adminLogin);
+router.get('/auth/me', authenticateAdmin, authCtrl.getAdminProfile);
 
-// -----------------------------------------------------------------------------
-// 2. OPERATIONS DASHBOARD & RECONCILIATION
-// -----------------------------------------------------------------------------
-router.get('/dashboard', authenticateAdmin, adminDashboardCtrl.getDashboardOverview);
-router.get('/reconciliation/latest', authenticateAdmin, adminDashboardCtrl.getReconciliationLatest);
-router.post('/reconciliation/run', authenticateAdmin, adminDashboardCtrl.runDailyReconciliation);
+// 2. DASHBOARD OVERVIEW
+router.get('/dashboard', authenticateAdmin, treasuryCtrl.getDashboardOverview);
 
-// -----------------------------------------------------------------------------
-// 3. SCHOOL ONBOARDING & MANAGEMENT (ADMIN ACTS FOR SCHOOL IN PHASE 1)
-// -----------------------------------------------------------------------------
-router.post('/schools', authenticateAdmin, adminSchoolCtrl.onboardSchool);
-router.get('/schools', authenticateAdmin, adminSchoolCtrl.listSchools);
-router.get('/schools/:id', authenticateAdmin, adminSchoolCtrl.getSchoolDetails);
-router.patch('/schools/:id/status', authenticateAdmin, adminSchoolCtrl.updateSchoolStatus);
+// 3. ALL SCHOOLS MANAGEMENT
+router.get('/schools', authenticateAdmin, schoolCtrl.listSchools);
+router.post('/schools', authenticateAdmin, requireSuperAdmin('SCHOOL_CREATE_ATTEMPT'), schoolCtrl.createSchool);
+router.put('/schools/:id', authenticateAdmin, schoolCtrl.updateSchool);
+router.patch('/schools/:id/approve', authenticateAdmin, requireSuperAdmin('SCHOOL_APPROVE_ATTEMPT'), schoolCtrl.approveSchool);
+router.patch('/schools/:id/toggle-status', authenticateAdmin, requireSuperAdmin('SCHOOL_DEACTIVATE_ATTEMPT'), schoolCtrl.toggleSchoolStatus);
+router.post('/schools/:id/call-log', authenticateAdmin, schoolCtrl.addSchoolCallLog);
+router.post('/schools/:id/docs', authenticateAdmin, schoolCtrl.addSchoolDocs);
 
-// -----------------------------------------------------------------------------
-// 4. PARENT & STUDENT MANAGEMENT
-// -----------------------------------------------------------------------------
-router.get('/parents', authenticateAdmin, adminParentCtrl.listParents);
-router.get('/parents/:id', authenticateAdmin, adminParentCtrl.getParentDetails);
-router.post('/parents/:id/revoke-device', authenticateAdmin, adminParentCtrl.revokeParentDevice);
+// 4. ALL PARENTS MANAGEMENT
+router.get('/parents', authenticateAdmin, parentCtrl.listParents);
+router.post('/parents/:id/call-log', authenticateAdmin, parentCtrl.addParentCallLog);
+router.patch('/parents/:id/toggle-block', authenticateAdmin, requireSuperAdmin('PARENT_BLOCK_ATTEMPT'), parentCtrl.toggleBlockParent);
 
-// -----------------------------------------------------------------------------
-// 5. YEARLY WITHDRAWAL ENGINE (MAKER-CHECKER DISBURSEMENT)
-// -----------------------------------------------------------------------------
-router.post('/withdrawals/create-batch', authenticateAdmin, adminWithdrawalCtrl.createPayoutBatch);
-router.get('/withdrawals', authenticateAdmin, adminWithdrawalCtrl.listWithdrawalCycles);
-router.post('/withdrawals/:id/record-school-confirmation', authenticateAdmin, adminWithdrawalCtrl.recordSchoolConfirmation);
-router.post('/withdrawals/:id/approve', authenticateAdmin, adminWithdrawalCtrl.approveAndDisburse);
+// 5. SCHOOL VERIFICATION QUEUE
+router.get('/verification-queue', authenticateAdmin, schoolCtrl.listVerificationQueue);
+router.patch('/verification-queue/:id', authenticateAdmin, schoolCtrl.updateVerificationItem);
+router.post('/verification-queue/:id/enroll', authenticateAdmin, requireSuperAdmin('UNIQUE_CODE_CREATE_ATTEMPT'), schoolCtrl.enrollVerifiedSchool);
+router.patch('/verification-queue/:id/auto-fetch', authenticateAdmin, requireSuperAdmin('AUTOFETCH_TOGGLE_ATTEMPT'), schoolCtrl.toggleAutoFetch);
 
-// -----------------------------------------------------------------------------
-// 6. SCHOOL DOCUMENT PUBLISHING (ADMIN ON BEHALF OF SCHOOL)
-// -----------------------------------------------------------------------------
-router.post('/documents/upload', authenticateAdmin, adminDocumentsCtrl.uploadDocument);
-router.get('/documents', authenticateAdmin, adminDocumentsCtrl.listDocuments);
+// 6. ESCROW & FEE PAYMENT CONTROL
+router.get('/disbursals', authenticateAdmin, treasuryCtrl.listDisbursals);
+router.post('/disbursals/:id/send-mail', authenticateAdmin, treasuryCtrl.sendDisbursalMail);
+router.post('/disbursals/:id/confirm-school', authenticateAdmin, treasuryCtrl.confirmSchoolDisbursal);
+router.post('/disbursals/:id/release', authenticateAdmin, requireSuperAdmin('ESCROW_RELEASE_ATTEMPT'), treasuryCtrl.releaseEscrowBatch);
 
-// -----------------------------------------------------------------------------
-// 7. EXCEPTIONS & REFUND OVERRIDES
-// -----------------------------------------------------------------------------
-router.get('/exceptions', authenticateAdmin, adminExceptionsCtrl.listExceptions);
-router.post('/exceptions/:id/resolve', authenticateAdmin, adminExceptionsCtrl.resolveException);
+// 7. WITHDRAWAL & DISCONTINUE CASES (NO WITHDRAWAL — TC ONLY)
+router.get('/discontinue', authenticateAdmin, treasuryCtrl.listDiscontinueCases);
+router.post('/discontinue/:id/upload-tc', authenticateAdmin, treasuryCtrl.uploadDiscontinueTc);
+router.post('/discontinue/:id/verify', authenticateAdmin, treasuryCtrl.verifyDiscontinueTc);
+router.post('/discontinue/:id/reject', authenticateAdmin, treasuryCtrl.rejectDiscontinueCase);
+router.post('/discontinue/:id/approve', authenticateAdmin, requireSuperAdmin('DISCONTINUE_REFUND_ATTEMPT'), treasuryCtrl.approveDiscontinueRefund);
+
+// 8. SUBSCRIPTION & FINANCE (SUPER ADMIN ONLY)
+router.get('/subscriptions', authenticateAdmin, requireSuperAdmin('FINANCE_VIEW_ATTEMPT'), treasuryCtrl.getSubscriptionsOverview);
+router.post('/subscriptions/generate-invoices', authenticateAdmin, requireSuperAdmin('INVOICE_GEN_ATTEMPT'), treasuryCtrl.generatePendingInvoices);
+router.post('/subscriptions/retry/:id', authenticateAdmin, requireSuperAdmin('SUBSCRIPTION_RETRY_ATTEMPT'), treasuryCtrl.retryFailedSubscription);
+router.post('/subscriptions/coins/adjust', authenticateAdmin, requireSuperAdmin('COIN_ADJUST_ATTEMPT'), treasuryCtrl.adjustCoins);
+
+// 9. REPORTS, SUPPORT TICKETS, 7-9 PM NUDGE LOGS, AUDIT, TEAM & SETTINGS
+router.get('/tickets', authenticateAdmin, opsCtrl.listSupportTickets);
+router.patch('/tickets/:id', authenticateAdmin, opsCtrl.updateSupportTicket);
+router.post('/tickets/:id/reply', authenticateAdmin, opsCtrl.replySupportTicket);
+router.get('/notifications', authenticateAdmin, opsCtrl.listNotificationLogs);
+router.get('/reports/:key', authenticateAdmin, requireSuperAdmin('FINANCIAL_REPORT_EXPORT_ATTEMPT'), opsCtrl.exportReportData);
+router.get('/audit-logs', authenticateAdmin, opsCtrl.listAuditLogs);
+router.get('/team', authenticateAdmin, opsCtrl.listTeam);
+router.post('/team/invite', authenticateAdmin, requireSuperAdmin('STAFF_INVITE_ATTEMPT'), opsCtrl.inviteTeamMember);
+router.patch('/team/:id/toggle', authenticateAdmin, requireSuperAdmin('STAFF_TOGGLE_ATTEMPT'), opsCtrl.toggleTeamMember);
+router.get('/settings', authenticateAdmin, opsCtrl.getSystemSettings);
+router.put('/settings', authenticateAdmin, requireSuperAdmin('SETTINGS_EDIT_ATTEMPT'), opsCtrl.updateSystemSettings);
 
 module.exports = router;
-
