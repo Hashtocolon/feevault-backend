@@ -1,5 +1,5 @@
 const db = require('../db');
-const { writeAudit, maskAcct, maskIfsc } = require('../middleware/auth');
+const { writeAudit, maskAcct, maskIfsc, formatIstDateTime, formatIstDate } = require('../middleware/auth');
 
 function normalizeSchoolStatus(st, isBankVerified) {
   const u = String(st || 'ACTIVE').toUpperCase();
@@ -29,7 +29,7 @@ function formatSchool(row, isSuper) {
     docs: Array.isArray(row.verification_docs) ? row.verification_docs : [],
     callLog: Array.isArray(row.call_logs) ? row.call_logs : [],
     autoFetch: row.auto_fetch_enabled !== false,
-    onboarded: row.created_at ? new Date(row.created_at).toISOString().slice(0, 10) : '2026-06-15',
+    onboarded: row.created_at ? formatIstDate(row.created_at) : '2026-06-15',
   };
 }
 
@@ -173,7 +173,7 @@ async function addSchoolCallLog(req, res) {
     const { id } = req.params;
     const { note } = req.body;
     if (!note || !note.trim()) return res.status(400).json({ success: false, message: 'Call note is required.' });
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const stamp = formatIstDateTime();
     const entry = `${stamp} · [${req.admin.full_name}] ${note.trim()}`;
     const upd = await db.query(
       `UPDATE schools
@@ -230,7 +230,7 @@ function formatQueueRow(r, isSuper) {
     requestedBy: r.parent_full_name || r.parent_name_snapshot || 'Registered Parent',
     parentMobile: r.parent_phone || r.parent_mobile_snapshot || '+91-98765-00000',
     studentName: r.student_name || r.linked_student || 'Enrolled Child',
-    requestedAt: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : '2026-12-01',
+    requestedAt: r.created_at ? formatIstDate(r.created_at) : '2026-12-01',
     stage: computeReqStage(r),
     parentCall: !!r.parent_call_done,
     schoolCall: !!r.school_call_done,

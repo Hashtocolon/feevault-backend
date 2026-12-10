@@ -1,5 +1,5 @@
 const db = require('../db');
-const { writeAudit } = require('../middleware/auth');
+const { writeAudit, formatIstDateTime, formatIstDate } = require('../middleware/auth');
 
 // -----------------------------------------------------------------------------
 // SECTION 4: ALL PARENTS MANAGEMENT (LIVE USERS + STUDENTS + LEDGER + FOLDERS)
@@ -92,7 +92,7 @@ async function listParents(req, res) {
         id: `LED-${p.id.slice(0, 6).toUpperCase()}`,
         type: 'VAULT_DEPOSIT',
         amt: isSuper ? Math.round(Number(p.amount_paise) / 100) : null,
-        date: new Date(p.created_at).toISOString().slice(0, 10),
+        date: formatIstDate(p.created_at),
         ref: p.upi_transaction_ref || 'UPI/VERIFIED',
       }));
 
@@ -113,7 +113,7 @@ async function listParents(req, res) {
         kyc: kycStatus,
         blocked: String(u.status || 'ACTIVE').toUpperCase() === 'BLOCKED',
         totalSaved: isSuper ? totalSaved : null,
-        joined: u.created_at ? new Date(u.created_at).toISOString().slice(0, 10) : '2026-11-01',
+        joined: u.created_at ? formatIstDate(u.created_at) : '2026-11-01',
         sub: u.subscription_status || 'ACTIVE',
         coins: Number(u.referral_coins || 0),
         kids: kidsFormatted,
@@ -144,7 +144,7 @@ async function addParentCallLog(req, res) {
 
     const entry = {
       by: req.admin.full_name,
-      at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      at: formatIstDateTime(),
       note: note.trim(),
     };
 

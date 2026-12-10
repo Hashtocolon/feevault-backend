@@ -1,5 +1,5 @@
 const db = require('../db');
-const { writeAudit, maskAcct, maskIfsc } = require('../middleware/auth');
+const { writeAudit, maskAcct, maskIfsc, formatIstDateTime, formatIstDate } = require('../middleware/auth');
 
 // -----------------------------------------------------------------------------
 // SECTION 2: DASHBOARD OVERVIEW (100% LIVE NEON DB QUERIES)
@@ -167,13 +167,13 @@ function formatBatch(d, schoolRow, isSuper) {
     code: d.school_code,
     students: Number(d.students_count),
     amount: isSuper ? Number(d.amount_rupees) : null,
-    mailSent: d.mail_sent_at ? new Date(d.mail_sent_at).toISOString().slice(0, 10) : null,
+    mailSent: d.mail_sent_at ? formatIstDate(d.mail_sent_at) : null,
     schoolConfirm: d.school_confirm,
     parentApproved: Number(d.parent_approved),
     parentTotal: Number(d.parent_total),
     stage: d.stage,
     utr: d.utr || null,
-    releasedAt: d.released_at ? new Date(d.released_at).toISOString().slice(0, 10) : null,
+    releasedAt: d.released_at ? formatIstDate(d.released_at) : null,
     roster: (Array.isArray(d.roster) ? d.roster : []).map(r => ({
       ...r,
       fee: isSuper ? r.fee : null,
@@ -251,7 +251,7 @@ async function sendDisbursalMail(req, res) {
     await db.query(
       `INSERT INTO notification_logs (log_code, log_type, slot, channel, recipient, message, sent_at_label, status)
        VALUES ($1, 'EMAIL', 'Academic', 'SMTP TLS', $2, $3, $4, 'DELIVERED');`,
-      [code, recipient, `Academic Year Start: Student Roster (${b.students_count} students) for ${b.school_name}`, new Date().toISOString().slice(0, 16).replace('T', ' ')]
+      [code, recipient, `Academic Year Start: Student Roster (${b.students_count} students) for ${b.school_name}`, formatIstDateTime()]
     );
 
     await writeAudit(req, 'ACADEMIC_ROSTER_MAIL_SENT', 'disbursal_batches', b.batch_code);
@@ -306,7 +306,7 @@ async function releaseEscrowBatch(req, res) {
     await db.query(
       `INSERT INTO notification_logs (log_code, log_type, slot, channel, recipient, message, sent_at_label, status)
        VALUES ($1, 'SMS', 'Instant', 'DLT SMS', $2, $3, $4, 'DELIVERED');`,
-      [`SMS-${Math.floor(1000 + Math.random() * 8999)}`, `${b.school_name} Parents`, `Paid Fee Receipt generated · Escrow settled to ${b.school_code} via UTR ${utr}`, new Date().toISOString().slice(0, 16).replace('T', ' ')]
+      [`SMS-${Math.floor(1000 + Math.random() * 8999)}`, `${b.school_name} Parents`, `Paid Fee Receipt generated · Escrow settled to ${b.school_code} via UTR ${utr}`, formatIstDateTime()]
     );
 
     await writeAudit(req, 'ESCROW_PAYMENT_RELEASED', 'disbursal_batches', `${b.batch_code} (${utr})`);
@@ -334,7 +334,7 @@ function formatCase(c, isSuper) {
     verified: c.verified_status,
     stage: c.stage,
     refundTo: c.refund_to,
-    raised: c.raised_date ? new Date(c.raised_date).toISOString().slice(0, 10) : '2026-12-01',
+    raised: c.raised_date ? formatIstDate(c.raised_date) : '2026-12-01',
     history: Array.isArray(c.history) ? c.history : [],
   };
 }
@@ -354,7 +354,7 @@ async function listDiscontinueCases(req, res) {
 
 async function appendCaseAction(req, id, fieldsSql, params, what, auditAction) {
   const actorLabel = `${req.admin.full_name} (${req.isSuper ? 'Super Admin' : 'Admin Team'})`;
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const stamp = formatIstDateTime();
   const histEntry = JSON.stringify([{ by: actorLabel, at: stamp, what }]);
   const upd = await db.query(
     `UPDATE discontinue_cases
@@ -494,7 +494,7 @@ async function getSubscriptionsOverview(req, res) {
         dbId: i.id,
         id: i.invoice_no,
         parent: i.parent_name,
-        date: new Date(i.billing_date).toISOString().slice(0, 10),
+        date: formatIstDate(i.billing_date),
         base: Number(i.base_amount),
         gst: Number(i.gst_amount),
         total: Number(i.total_amount),
@@ -520,7 +520,7 @@ async function getSubscriptionsOverview(req, res) {
           event: c.event_desc,
           coins: Number(c.coins_delta),
           bal: Number(c.balance_after),
-          date: new Date(c.event_date).toISOString().slice(0, 10),
+          date: formatIstDate(c.event_date),
         })),
       },
     });
@@ -585,7 +585,7 @@ async function adjustCoins(req, res) {
         event: ins.rows[0].event_desc,
         coins: Number(ins.rows[0].coins_delta),
         bal: Number(ins.rows[0].balance_after),
-        date: new Date(ins.rows[0].event_date).toISOString().slice(0, 10),
+        date: formatIstDate(ins.rows[0].event_date),
       },
     });
   } catch (err) {

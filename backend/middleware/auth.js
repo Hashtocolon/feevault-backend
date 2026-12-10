@@ -47,6 +47,23 @@ function maskIfsc(v, isSuper) {
   return `${String(v).slice(0, 4)}•••••••`;
 }
 
+// India Standard Time (IST, UTC+05:30) formatting helpers
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function formatIstDateTime(val = new Date()) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16).replace('T', ' ')} IST`;
+}
+
+function formatIstDate(val = new Date()) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 // Middleware for Parent App APIs
 function authenticateParent(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -134,6 +151,8 @@ module.exports = {
   writeAudit,
   maskAcct,
   maskIfsc,
+  formatIstDateTime,
+  formatIstDate,
   JWT_SECRET,
   ADMIN_JWT_SECRET,
 };

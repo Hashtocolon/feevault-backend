@@ -1,6 +1,6 @@
 const bcrypt = require('bcrypt');
 const db = require('../db');
-const { writeAudit } = require('../middleware/auth');
+const { writeAudit, formatIstDateTime, formatIstDate } = require('../middleware/auth');
 
 // -----------------------------------------------------------------------------
 // SECTION 9A: SUPPORT TICKETS & 7-9 PM NUDGE / SMS / EMAIL LOGS (FULL ADMIN TEAM)
@@ -15,7 +15,7 @@ function formatTicket(t, idx = 0) {
     priority: t.priority || 'MEDIUM',
     status: t.status || 'OPEN',
     assignee: t.assignee_name || 'Unassigned',
-    created: t.created_at ? new Date(t.created_at).toISOString().slice(0, 16).replace('T', ' ') : '2026-12-09 10:00',
+    created: t.created_at ? formatIstDateTime(t.created_at) : '2026-12-09 10:00 IST',
     msgs: Array.isArray(t.messages) && t.messages.length > 0
       ? t.messages
       : [{ who: 'Parent', t: t.description || t.subject }],
@@ -127,7 +127,7 @@ async function exportReportData(req, res) {
         FROM schools s ORDER BY s.school_code ASC;
       `);
       head = ['Unique Code', 'School Name', 'City', 'Status', 'Bank', 'IFSC', 'Students', 'Onboarded'];
-      rows = r.rows.map(x => [x.school_code, x.name, x.city, x.status, x.bank_name, x.bank_ifsc, x.students, new Date(x.created_at).toISOString().slice(0, 10)]);
+      rows = r.rows.map(x => [x.school_code, x.name, x.city, x.status, x.bank_name, x.bank_ifsc, x.students, formatIstDate(x.created_at)]);
     } else if (key === 'parent') {
       const r = await db.query(`
         SELECT u.full_name, u.phone, u.email, u.status, u.subscription_status, u.referral_coins, u.created_at,
@@ -135,7 +135,7 @@ async function exportReportData(req, res) {
         FROM users u ORDER BY u.created_at DESC;
       `);
       head = ['Parent Name', 'Mobile', 'Email', 'Account Status', 'Rs99 Plan', 'Kids Count', 'Referral Coins', 'Joined'];
-      rows = r.rows.map(x => [x.full_name || 'Parent', x.phone, x.email || '—', x.status, x.subscription_status || 'ACTIVE', x.kids_cnt, x.referral_coins || 0, new Date(x.created_at).toISOString().slice(0, 10)]);
+      rows = r.rows.map(x => [x.full_name || 'Parent', x.phone, x.email || '—', x.status, x.subscription_status || 'ACTIVE', x.kids_cnt, x.referral_coins || 0, formatIstDate(x.created_at)]);
     } else if (key === 'escrow') {
       const r = await db.query('SELECT batch_code, school_code, school_name, students_count, amount_rupees, stage, COALESCE(utr, \'PENDING\') AS utr FROM disbursal_batches ORDER BY batch_code ASC;');
       head = ['Batch Code', 'School Code', 'School Name', 'Students', 'Amount (INR)', 'Stage', 'Bank UTR'];
@@ -143,7 +143,7 @@ async function exportReportData(req, res) {
     } else {
       const inv = await db.query('SELECT invoice_no, parent_name, billing_date, base_amount, gst_amount, total_amount, status FROM gst_invoices ORDER BY billing_date DESC;');
       head = ['Invoice No', 'Parent', 'Date', 'Taxable Base (INR)', '18% GST (INR)', 'Total (INR)', 'Status'];
-      rows = inv.rows.map(x => [x.invoice_no, x.parent_name, new Date(x.billing_date).toISOString().slice(0, 10), x.base_amount, x.gst_amount, x.total_amount, x.status]);
+      rows = inv.rows.map(x => [x.invoice_no, x.parent_name, formatIstDate(x.billing_date), x.base_amount, x.gst_amount, x.total_amount, x.status]);
     }
 
     await writeAudit(req, 'FINANCIAL_REPORT_DOWNLOADED', 'reports', key.toUpperCase());
@@ -169,7 +169,7 @@ async function listAuditLogs(req, res) {
         action: l.action,
         entity: l.entity_id || l.entity_type,
         ip: l.ip_address || '127.0.0.1',
-        ts: l.created_at ? new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' ') : '—',
+        ts: l.created_at ? formatIstDateTime(l.created_at) : '—',
         result: l.result || 'SUCCESS',
       })),
     });
@@ -190,7 +190,7 @@ async function listTeam(req, res) {
         email: a.email,
         role: a.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'ADMIN_TEAM',
         status: a.status,
-        lastLogin: a.last_login_at ? new Date(a.last_login_at).toISOString().slice(0, 16).replace('T', ' ') : 'Never',
+        lastLogin: a.last_login_at ? formatIstDateTime(a.last_login_at) : 'Never',
         actions: Number(a.actions_count || 0),
       })),
     });
