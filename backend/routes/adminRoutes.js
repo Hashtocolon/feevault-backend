@@ -9,7 +9,10 @@ const parentCtrl = require('../controllers/adminParentController');
 const treasuryCtrl = require('../controllers/adminTreasuryController');
 const opsCtrl = require('../controllers/adminOpsController');
 
-// 1. ADMIN LOGIN (Email + Password, Direct JWT)
+// 1. ADMIN LOGIN & REGISTRATION (Email + Password, Direct JWT)
+router.get('/auth/setup-status', authCtrl.getSetupStatus);
+router.post('/auth/setup', authCtrl.registerAdminAccount);
+router.post('/auth/register', authCtrl.registerAdminAccount);
 router.post('/auth/login', authCtrl.adminLogin);
 router.get('/auth/me', authenticateAdmin, authCtrl.getAdminProfile);
 
