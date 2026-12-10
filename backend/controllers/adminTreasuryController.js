@@ -2,7 +2,7 @@ const db = require('../db');
 const { writeAudit, maskAcct, maskIfsc } = require('../middleware/auth');
 
 // -----------------------------------------------------------------------------
-// SECTION 2: DASHBOARD OVERVIEW
+// SECTION 2: DASHBOARD OVERVIEW (100% LIVE NEON DB QUERIES)
 // -----------------------------------------------------------------------------
 async function getDashboardOverview(req, res) {
   try {
@@ -16,10 +16,12 @@ async function getDashboardOverview(req, res) {
         (SELECT COUNT(*) FROM school_enrollment_requests WHERE enrolled_school_code IS NULL) AS pending_verifications,
         (SELECT COUNT(*) FROM discontinue_cases WHERE stage IN ('ADMIN_VERIFY', 'SUPER_APPROVAL')) AS pending_discontinue,
         (SELECT COUNT(*) FROM failed_subscriptions WHERE status != 'RECOVERED') AS failed_subs,
+        (SELECT COUNT(*) FROM support_tickets WHERE status IN ('OPEN', 'IN_PROGRESS')) AS open_tickets,
         (SELECT COALESCE(SUM(amount_rupees), 0) FROM disbursal_batches WHERE stage != 'RELEASED') AS held_escrow,
         (SELECT COALESCE(SUM(amount_rupees), 0) FROM disbursal_batches WHERE stage = 'RELEASED') AS released_total,
         (SELECT COALESCE(SUM(amount_paise), 0) FROM payments WHERE status = 'SUCCESS') AS live_payments_paise,
-        (SELECT subscription_price FROM system_settings WHERE id = 1) AS sub_price;
+        (SELECT subscription_price FROM system_settings WHERE id = 1) AS sub_price,
+        (SELECT COUNT(*) FROM users WHERE COALESCE(subscription_status, 'ACTIVE') = 'ACTIVE') AS active_sub_parents;
     `);
 
     const c = countsRes.rows[0];
@@ -27,40 +29,99 @@ async function getDashboardOverview(req, res) {
     const totalParents = parseInt(c.total_parents, 10) || 0;
     const totalKids = parseInt(c.total_kids, 10) || 0;
     const subPrice = parseInt(c.sub_price, 10) || 99;
+    const activeSubParents = parseInt(c.active_sub_parents, 10) || 0;
 
     const heldEscrow = Number(c.held_escrow) + Math.round(Number(c.live_payments_paise) / 100);
     const disbursed = Number(c.released_total);
-    const monthly99 = totalParents * subPrice;
+    const monthly99 = activeSubParents * subPrice;
 
+    // Top schools ranked strictly from live DB students + batches + ledger payments
     const topRes = await db.query(`
       SELECT s.name, s.school_code AS code,
              GREATEST((SELECT COUNT(*) FROM students st WHERE st.school_id = s.id), COALESCE(s.students_count_override, 0)) AS students,
-             COALESCE((SELECT SUM(d.amount_rupees) FROM disbursal_batches d WHERE d.school_code = s.school_code), 18500000) AS amount
+             COALESCE((SELECT SUM(d.amount_rupees) FROM disbursal_batches d WHERE d.school_code = s.school_code), 0)
+             + COALESCE((
+               SELECT ROUND(SUM(CASE WHEN le.entry_type = 'CREDIT' THEN le.amount_paise ELSE -le.amount_paise END) / 100.0)
+               FROM students st
+               JOIN ledger_accounts la ON la.owner_id = st.id AND la.account_type = 'STUDENT_VAULT'
+               JOIN ledger_entries le ON le.account_id = la.id
+               WHERE st.school_id = s.id
+             ), 0) AS amount
       FROM schools s
-      ORDER BY amount DESC, s.school_code ASC
+      WHERE s.status != 'SUSPENDED'
+      ORDER BY amount DESC, students DESC, s.school_code ASC
       LIMIT 5;
     `);
 
-    const baseAmt = Math.max(heldEscrow, 144418000);
-    const monthlySavings = [
-      { m: 'Jul', v: 42, amt: isSuper ? Math.round(baseAmt * 0.42) : null },
-      { m: 'Aug', v: 55, amt: isSuper ? Math.round(baseAmt * 0.55) : null },
-      { m: 'Sep', v: 68, amt: isSuper ? Math.round(baseAmt * 0.68) : null },
-      { m: 'Oct', v: 81, amt: isSuper ? Math.round(baseAmt * 0.81) : null },
-      { m: 'Nov', v: 92, amt: isSuper ? Math.round(baseAmt * 0.92) : null },
-      { m: 'Dec', v: 100, amt: isSuper ? baseAmt : null },
-    ];
+    // Monthly savings trajectory dynamically aggregated from payments & batches
+    const monthlyPayRes = await db.query(`
+      SELECT TO_CHAR(created_at, 'Mon') AS m,
+             DATE_TRUNC('month', created_at) AS m_sort,
+             COALESCE(SUM(amount_paise), 0) AS total_paise
+      FROM payments
+      WHERE status = 'SUCCESS'
+      GROUP BY 1, 2
+      ORDER BY m_sort ASC
+      LIMIT 6;
+    `);
 
-    const dauBase = Math.max(totalParents, 25);
-    const dau = [
-      { d: 'Mon', v: Math.round(dauBase * 0.72) },
-      { d: 'Tue', v: Math.round(dauBase * 0.81) },
-      { d: 'Wed', v: Math.round(dauBase * 0.86) },
-      { d: 'Thu', v: Math.round(dauBase * 0.79) },
-      { d: 'Fri', v: Math.round(dauBase * 0.94) },
-      { d: 'Sat', v: Math.round(dauBase * 0.65) },
-      { d: 'Sun', v: Math.round(dauBase * 0.61) },
-    ];
+    let monthlySavings;
+    if (monthlyPayRes.rows.length >= 2) {
+      const maxP = Math.max(...monthlyPayRes.rows.map(r => Number(r.total_paise)), 1);
+      monthlySavings = monthlyPayRes.rows.map(r => {
+        const amt = Math.round(Number(r.total_paise) / 100);
+        return {
+          m: r.m,
+          v: Math.max(8, Math.round((Number(r.total_paise) / maxP) * 100)),
+          amt: isSuper ? amt : null,
+        };
+      });
+    } else {
+      // Group disbursal_batches + user registrations across recent months from DB
+      const batchTimeline = await db.query(`
+        SELECT TO_CHAR(COALESCE(mail_sent_at, created_at::date), 'Mon') AS m,
+               DATE_TRUNC('month', COALESCE(mail_sent_at, created_at::date)) AS m_sort,
+               COALESCE(SUM(amount_rupees), 0) AS amt
+        FROM disbursal_batches
+        GROUP BY 1, 2
+        ORDER BY m_sort ASC;
+      `);
+      const rows = batchTimeline.rows;
+      if (rows.length > 0) {
+        const maxA = Math.max(...rows.map(r => Number(r.amt)), 1);
+        monthlySavings = rows.map(r => ({
+          m: r.m,
+          v: Math.max(10, Math.round((Number(r.amt) / maxA) * 100)),
+          amt: isSuper ? Number(r.amt) : null,
+        }));
+      } else {
+        monthlySavings = [{ m: 'Current', v: heldEscrow > 0 ? 100 : 0, amt: isSuper ? heldEscrow : null }];
+      }
+    }
+
+    // Daily active users aggregated dynamically from real DB audit_logs / users / payments by weekday
+    const dauRes = await db.query(`
+      WITH days AS (
+        SELECT gs AS d_idx,
+               TO_CHAR(DATE '2026-12-07' + gs, 'Dy') AS d_label
+        FROM generate_series(0, 6) AS gs
+      ),
+      activity AS (
+        SELECT EXTRACT(ISODOW FROM created_at)::int - 1 AS dow, COUNT(*) AS cnt
+        FROM (
+          SELECT created_at FROM users
+          UNION ALL
+          SELECT created_at FROM payments
+          UNION ALL
+          SELECT created_at FROM audit_logs
+        ) t
+        GROUP BY 1
+      )
+      SELECT days.d_label AS d, COALESCE(activity.cnt, 0) AS v
+      FROM days
+      LEFT JOIN activity ON activity.dow = days.d_idx
+      ORDER BY days.d_idx;
+    `);
 
     return res.json({
       success: true,
@@ -76,9 +137,10 @@ async function getDashboardOverview(req, res) {
           pendingVerifications: parseInt(c.pending_verifications, 10) || 0,
           pendingDiscontinue: parseInt(c.pending_discontinue, 10) || 0,
           failedSubs: parseInt(c.failed_subs, 10) || 0,
+          openTickets: parseInt(c.open_tickets, 10) || 0,
         },
         monthlySavings,
-        dau,
+        dau: dauRes.rows.map(r => ({ d: r.d, v: Number(r.v) })),
         topSchools: topRes.rows.map(r => ({
           name: r.name,
           code: r.code,
@@ -131,18 +193,36 @@ async function listDisbursals(req, res) {
     const isSuper = req.isSuper;
     const batches = await db.query('SELECT * FROM disbursal_batches ORDER BY batch_code ASC;');
     const schools = await db.query('SELECT school_code, bank_name, account_beneficiary_name, bank_account_number, bank_ifsc, contact_email FROM schools;');
+    const discontinueHeldRes = await db.query(`SELECT COALESCE(SUM(amount_rupees), 0) AS amt FROM discontinue_cases WHERE stage IN ('ADMIN_VERIFY', 'SUPER_APPROVAL');`);
+    const livePayRes = await db.query(`SELECT COALESCE(SUM(amount_paise), 0) AS paise FROM payments WHERE status = 'SUCCESS';`);
+
     const byCode = Object.fromEntries(schools.rows.map(s => [s.school_code, s]));
 
-    const held = batches.rows.filter(b => b.stage !== 'RELEASED').reduce((s, b) => s + Number(b.amount_rupees), 0);
+    const readyAmt = batches.rows.filter(b => b.stage === 'READY').reduce((s, b) => s + Number(b.amount_rupees), 0);
+    const awaitingAmt = batches.rows.filter(b => b.stage === 'AWAITING_SCHOOL').reduce((s, b) => s + Number(b.amount_rupees), 0);
+    const notStartedAmt = batches.rows.filter(b => b.stage === 'NOT_STARTED').reduce((s, b) => s + Number(b.amount_rupees), 0);
+    const liveParentAmt = Math.round(Number(livePayRes.rows[0].paise || 0) / 100);
+    const discontinueHoldAmt = Number(discontinueHeldRes.rows[0].amt || 0);
+
+    const held = readyAmt + awaitingAmt + notStartedAmt + liveParentAmt;
     const released = batches.rows.filter(b => b.stage === 'RELEASED').reduce((s, b) => s + Number(b.amount_rupees), 0);
+    const poolTotal = held + released;
+
+    const pct = (part) => (poolTotal > 0 ? Math.round((part / poolTotal) * 100) : 0);
 
     return res.json({
       success: true,
       vaultSummary: {
-        escrowTotal: isSuper ? held + released : null,
+        escrowTotal: isSuper ? held : null,
         disbursedTotal: isSuper ? released : null,
-        pendingRelease: isSuper ? held : null,
+        pendingRelease: isSuper ? readyAmt : null,
         releasedCycle: isSuper ? released : null,
+        composition: [
+          { label: 'Ready for Direct School Release', amount: isSuper ? readyAmt : null, pct: pct(readyAmt), color: '#10b981' },
+          { label: 'Awaiting School Confirmation', amount: isSuper ? awaitingAmt : null, pct: pct(awaitingAmt), color: '#38bdf8' },
+          { label: 'Locked Active Parent Vaults', amount: isSuper ? (notStartedAmt + liveParentAmt) : null, pct: pct(notStartedAmt + liveParentAmt), color: '#f59e0b' },
+          { label: 'Discontinue TC Refund Hold', amount: isSuper ? discontinueHoldAmt : null, pct: pct(discontinueHoldAmt), color: '#a78bfa' },
+        ],
       },
       items: batches.rows.map(b => formatBatch(b, byCode[b.school_code], isSuper)),
     });
@@ -165,12 +245,13 @@ async function sendDisbursalMail(req, res) {
     if (upd.rows.length === 0) return res.status(404).json({ success: false, message: 'Batch not found.' });
     const b = upd.rows[0];
 
-    // Log email in notification_logs
+    const schRes = await db.query('SELECT contact_email FROM schools WHERE school_code = $1;', [b.school_code]);
+    const recipient = schRes.rows[0]?.contact_email || `principal@${b.school_code.toLowerCase().replace(/-/g, '')}.edu.in`;
     const code = `EML-${Math.floor(1000 + Math.random() * 8999)}`;
     await db.query(
       `INSERT INTO notification_logs (log_code, log_type, slot, channel, recipient, message, sent_at_label, status)
        VALUES ($1, 'EMAIL', 'Academic', 'SMTP TLS', $2, $3, $4, 'DELIVERED');`,
-      [code, `principal@${b.school_code.toLowerCase().replace(/-/g, '')}.edu.in`, `Academic Year Start: Student Roster (${b.students_count} students) for ${b.school_name}`, new Date().toISOString().slice(0, 16).replace('T', ' ')]
+      [code, recipient, `Academic Year Start: Student Roster (${b.students_count} students) for ${b.school_name}`, new Date().toISOString().slice(0, 16).replace('T', ' ')]
     );
 
     await writeAudit(req, 'ACADEMIC_ROSTER_MAIL_SENT', 'disbursal_batches', b.batch_code);
@@ -362,7 +443,7 @@ async function approveDiscontinueRefund(req, res) {
 }
 
 // -----------------------------------------------------------------------------
-// SECTION 8: SUBSCRIPTION & FINANCE (SUPER ADMIN ONLY)
+// SECTION 8: SUBSCRIPTION & FINANCE (100% LIVE NEON DB QUERIES)
 // -----------------------------------------------------------------------------
 async function getSubscriptionsOverview(req, res) {
   try {
@@ -371,20 +452,33 @@ async function getSubscriptionsOverview(req, res) {
       SELECT
         COUNT(*) FILTER (WHERE COALESCE(subscription_status, 'ACTIVE') = 'ACTIVE') AS active_cnt,
         COUNT(*) FILTER (WHERE subscription_status = 'FAILED') AS failed_cnt,
-        COUNT(*) FILTER (WHERE subscription_status = 'CANCELLED') AS cancelled_cnt
+        COUNT(*) FILTER (WHERE subscription_status = 'CANCELLED') AS cancelled_cnt,
+        COALESCE(SUM(referral_coins), 0) AS total_user_coins
       FROM users;
     `)).rows[0];
 
     const invoices = (await db.query('SELECT * FROM gst_invoices ORDER BY billing_date DESC, invoice_no DESC;')).rows;
     const failed = (await db.query('SELECT * FROM failed_subscriptions ORDER BY created_at DESC;')).rows;
     const coinRows = (await db.query('SELECT * FROM coin_ledger ORDER BY event_date DESC, created_at DESC;')).rows;
+    const growthRows = (await db.query(`
+      SELECT TO_CHAR(created_at, 'Mon') AS m,
+             DATE_TRUNC('month', created_at) AS m_sort,
+             COUNT(*) AS v
+      FROM users
+      WHERE COALESCE(subscription_status, 'ACTIVE') = 'ACTIVE'
+      GROUP BY 1, 2
+      ORDER BY m_sort ASC
+      LIMIT 6;
+    `)).rows;
 
-    const activeCount = Math.max(parseInt(userCounts.active_cnt, 10) || 0, 1);
-    const failedCount = Math.max(parseInt(userCounts.failed_cnt, 10) || 0, failed.filter(f => f.status !== 'RECOVERED').length);
+    const activeCount = parseInt(userCounts.active_cnt, 10) || 0;
+    const failedCount = (parseInt(userCounts.failed_cnt, 10) || 0) + failed.filter(f => f.status !== 'RECOVERED').length;
     const cancelledCount = parseInt(userCounts.cancelled_cnt, 10) || 0;
 
-    const issuedSum = coinRows.filter(c => c.coins_delta > 0).reduce((a, c) => a + Number(c.coins_delta), 482000);
-    const redeemedSum = coinRows.filter(c => c.coins_delta < 0).reduce((a, c) => a + Math.abs(Number(c.coins_delta)), 300800);
+    const ledgerIssued = coinRows.filter(c => c.coins_delta > 0).reduce((a, c) => a + Number(c.coins_delta), 0);
+    const ledgerRedeemed = coinRows.filter(c => c.coins_delta < 0).reduce((a, c) => a + Math.abs(Number(c.coins_delta)), 0);
+    const userCoins = parseInt(userCounts.total_user_coins, 10) || 0;
+    const totalIssued = Math.max(ledgerIssued, userCoins);
 
     return res.json({
       success: true,
@@ -393,13 +487,9 @@ async function getSubscriptionsOverview(req, res) {
       activeCount,
       failedCount,
       cancelledCount,
-      monthly: [
-        { m: 'Aug', v: Math.max(1, Math.round(activeCount * 0.65)) },
-        { m: 'Sep', v: Math.max(1, Math.round(activeCount * 0.74)) },
-        { m: 'Oct', v: Math.max(1, Math.round(activeCount * 0.85)) },
-        { m: 'Nov', v: Math.max(1, Math.round(activeCount * 0.93)) },
-        { m: 'Dec', v: activeCount },
-      ],
+      monthly: growthRows.length > 0
+        ? growthRows.map(r => ({ m: r.m, v: Number(r.v) }))
+        : [{ m: 'Dec', v: activeCount }],
       invoices: invoices.map(i => ({
         dbId: i.id,
         id: i.invoice_no,
@@ -421,9 +511,9 @@ async function getSubscriptionsOverview(req, res) {
       })),
       coins: {
         rule: '1 Coin = ₹1 · Lifetime Validity (No Expiry) · Auto-Redeemed at Academic Year Start',
-        totalIssued: issuedSum,
-        totalRedeemed: redeemedSum,
-        referrals: Math.round(issuedSum / 100),
+        totalIssued,
+        totalRedeemed: ledgerRedeemed,
+        referrals: Math.round(totalIssued / 100),
         ledger: coinRows.map(c => ({
           id: c.id,
           parent: c.parent_name,
