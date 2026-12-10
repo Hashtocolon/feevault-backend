@@ -1,5 +1,3 @@
-const bcrypt = require('bcrypt');
-
 async function ensureAdminSchema(pool) {
   const client = await pool.connect();
   try {
@@ -191,36 +189,7 @@ async function ensureAdminSchema(pool) {
       INSERT INTO system_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
     `);
 
-    // =========================================================================
-    // SEED ADMINS: 2 Super Admins (of max 3) + 10 Admin Team Members (of max 10)
-    // =========================================================================
-    const adminCount = parseInt((await client.query('SELECT COUNT(*) FROM admins')).rows[0].count, 10);
-    if (adminCount === 0) {
-      const superHash = await bcrypt.hash('Admin@123', 10);
-      const teamHash = await bcrypt.hash('Team@123', 10);
-      const staffSeed = [
-        ['Vikram Anand', 'admin@feevault.in', superHash, 'SUPER_ADMIN', 'ACTIVE', 482],
-        ['Siddharth Menon', 'founder@feevault.in', superHash, 'SUPER_ADMIN', 'ACTIVE', 319],
-        ['Priti Kapoor', 'team@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 310],
-        ['Rajan Mehta', 'rajan@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 268],
-        ['Deepa Nair', 'deepa@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 244],
-        ['Arun Sinha', 'arun@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 391],
-        ['Kavitha Iyer', 'kavitha@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 120],
-        ['Sanjay Rao', 'sanjay@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 205],
-        ['Neha Joshi', 'neha@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 177],
-        ['Imran Khan', 'imran@feevault.in', teamHash, 'ADMIN_TEAM', 'INACTIVE', 90],
-        ['Pooja Menon', 'pooja@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 150],
-        ['Rohit Verma', 'rohit@feevault.in', teamHash, 'ADMIN_TEAM', 'ACTIVE', 133],
-      ];
-      for (const [name, email, hash, role, status, actions] of staffSeed) {
-        await client.query(
-          `INSERT INTO admins (full_name, email, password_hash, role, status, actions_count, last_login_at)
-           VALUES ($1, $2, $3, $4, $5, $6, NOW() - (random() * interval '48 hours'))
-           ON CONFLICT (email) DO NOTHING;`,
-          [name, email, hash, role, status, actions]
-        );
-      }
-    }
+    // Auto-seeding of sample admin staff removed; manage admins explicitly in DB or via API.
 
     // Enrich existing schools with realistic docs / call logs / student counts if empty
     await client.query(`
