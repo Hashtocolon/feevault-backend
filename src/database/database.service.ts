@@ -9,7 +9,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     const connectionString =
       process.env.DATABASE_URL ||
-      'postgresql://zoop_mcjl_user:SFpUhmH8UPlqaRhfnEBJ7TxjeT73f4oz@dpg-dbq4ii3l550s739i6fd0-a.singapore-postgres.render.com/zoop_mcjl';
+      'postgresql://neondb_owner:npg_V6cMg5ehjUBr@ep-misty-shape-birgn3ot.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
 
     this.pool = new Pool({
       connectionString,
