@@ -122,7 +122,7 @@ export class SupportService {
       ],
       supportChannels: {
         phone: '+911800266300',
-        email: 'noc@coldroute.in',
+        email: 'noc@zoopp.in',
         availability: '24/7 Ops Desk',
       },
     };

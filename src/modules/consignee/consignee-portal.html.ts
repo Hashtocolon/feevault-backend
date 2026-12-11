@@ -8,7 +8,7 @@ function escapeHtml(val: unknown): string {
 }
 
 export function renderConsigneePortalHtml(data: any, token: string): string {
-  const bookingRef = escapeHtml(data?.bookingRef || 'COLDROUTE');
+  const bookingRef = escapeHtml(data?.bookingRef || 'ZOOPP');
   const status = escapeHtml(String(data?.status || 'active').replace(/_/g, ' ').toUpperCase());
   const driverName = escapeHtml(data?.driverName || 'Assigned Driver');
   const origin = escapeHtml(data?.pickupAddress || 'Origin Hub');
@@ -44,7 +44,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>Zoopp ColdRoute · Consignee e-POD (${bookingRef})</title>
+  <title>Zoopp · Consignee e-POD (${bookingRef})</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -155,7 +155,7 @@ export function renderConsigneePortalHtml(data: any, token: string): string {
 <body>
   <div class="topbar">
     <div class="brand-row">
-      <span class="brand">ZOOPP COLDROUTE · e-POD</span>
+      <span class="brand">ZOOPP · e-POD</span>
       <span class="status-pill">${status}</span>
     </div>
     <div class="title">Consignee Handover Portal</div>
@@ -471,7 +471,7 @@ export function renderConsigneeErrorHtml(message: string): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Zoopp ColdRoute · Portal Unavailable</title>
+  <title>Zoopp · Portal Unavailable</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #F1F5F9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
     .box { background: #FFF; border: 1px solid #E2E8F0; border-radius: 20px; padding: 28px 22px; max-width: 400px; text-align: center; box-shadow: 0 4px 16px rgba(15,23,42,0.06); }

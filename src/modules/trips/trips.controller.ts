@@ -228,7 +228,7 @@ export class TripsController {
       userId,
     );
 
-    const fileName = `ColdRoute_TempCertificate_${bookingId}.pdf`;
+    const fileName = `Zoopp_TempCertificate_${bookingId}.pdf`;
 
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader(
@@ -269,7 +269,7 @@ export class TripsController {
 
     return {
       downloadUrl,
-      fileName: `ColdRoute_TempCertificate_${bookingId}.pdf`,
+      fileName: `Zoopp_TempCertificate_${bookingId}.pdf`,
       expiresAt: new Date(expires).toISOString(),
     };
   }
@@ -294,7 +294,7 @@ export class TripsController {
     }
 
     const pdf = await this.analyticsService.exportTemperaturePdf(bookingId, uid);
-    const fileName = `ColdRoute_TempCertificate_${bookingId}.pdf`;
+    const fileName = `Zoopp_TempCertificate_${bookingId}.pdf`;
 
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader(

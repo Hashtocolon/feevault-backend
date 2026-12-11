@@ -905,11 +905,11 @@ export class DashboardService {
       .replace(/\D/g, '')
       .slice(0, 14);
 
-    const fileName = `ColdRoute_Shipments_Export_${timestamp}.csv`;
+    const fileName = `Zoopp_Shipments_Export_${timestamp}.csv`;
 
     const exportDirectory = join(
       tmpdir(),
-      'coldroute-shipments-exports',
+      'zoopp-shipments-exports',
     );
 
     await mkdir(exportDirectory, { recursive: true });
@@ -1012,7 +1012,7 @@ export class DashboardService {
     if (expiresAt <= Math.floor(Date.now() / 1000)) {
       const expiredPath = join(
         tmpdir(),
-        'coldroute-shipments-exports',
+        'zoopp-shipments-exports',
         `${fileId}.${expiresAt}.csv`,
       );
 
@@ -1023,7 +1023,7 @@ export class DashboardService {
 
     const filePath = join(
       tmpdir(),
-      'coldroute-shipments-exports',
+      'zoopp-shipments-exports',
       `${fileId}.${expiresAt}.csv`,
     );
 

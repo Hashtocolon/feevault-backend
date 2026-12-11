@@ -203,9 +203,9 @@ export class CustomerSettingsService {
       appMeta: {
         currentVersion: 'v1.0.4',
         supportPhone: process.env.SUPPORT_PHONE || '+91 1800 266 3768',
-        supportEmail: 'noc@coldroute.in',
-        termsUrl: 'https://coldroute.in/terms',
-        privacyPolicyUrl: 'https://coldroute.in/privacy',
+        supportEmail: 'noc@zoopp.in',
+        termsUrl: 'https://zoopp.in/terms',
+        privacyPolicyUrl: 'https://zoopp.in/privacy',
       },
     };
   }

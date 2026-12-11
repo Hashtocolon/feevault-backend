@@ -41,7 +41,7 @@ async function bootstrap() {
   await app.listen(port);
 
   logger.log(`=======================================================`);
-  logger.log(`🚀 ColdRoute (Zoop) NestJS Backend running on port ${port}`);
+  logger.log(`🚀 Zoopp NestJS Backend running on port ${port}`);
   logger.log(`🔗 API Base: http://localhost:${port}/api/v1`);
   logger.log(`=======================================================`);
 }
