@@ -919,6 +919,26 @@ export class DriverController {
     };
   }
 
+  // API 19.0 - Send Shipper Handover OTP
+  @Post('trips/:tripId/pickup/signoff/send-otp')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async sendShipperSignoffOtp(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.sendShipperSignoffOtp(
+      userId,
+      tripId,
+    );
+
+    return {
+      success: true,
+      message: 'Shipper sign-off OTP sent successfully',
+      data,
+    };
+  }
+
   // API 20.1 - Get Active Trip Status & Live Telematics
   @Get('trips/:tripId/live-status')
   @UseGuards(JwtAuthGuard)
@@ -933,6 +953,36 @@ export class DriverController {
 
     return {
       success: true,
+      data,
+    };
+  }
+
+  // API 20.3 - Log Transit Door Open / Close Event
+  @Post('trips/:tripId/door-event')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async logDoorEvent(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Body()
+    body: {
+      eventType: string;
+      compartmentNumber?: number | string;
+      reason?: string;
+      latitude?: number | string;
+      longitude?: number | string;
+      notes?: string;
+    },
+  ) {
+    const data = await this.driverService.logDoorEvent(
+      userId,
+      tripId,
+      body,
+    );
+
+    return {
+      success: true,
+      message: 'Door event logged successfully',
       data,
     };
   }

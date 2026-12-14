@@ -2180,10 +2180,12 @@ export class DriverService {
       );
     }
 
-    // Find trip and verify that it belongs to this driver.
+    // Find trip and verify that it belongs to this driver, plus booking temp SLA.
     const tripResult = await this.db.query(
-      `SELECT t.id, t.trip_ref, t.trip_id
+      `SELECT t.id, t.trip_ref, t.trip_id,
+              b.sla_min_temp_c, b.sla_max_temp_c, b.target_setpoint_c
        FROM trips t
+       LEFT JOIN bookings b ON b.id = t.booking_id
        WHERE (t.trip_ref = $1 OR t.trip_id = $1)
          AND (
            t.driver_user_id = $2
@@ -2309,9 +2311,21 @@ export class DriverService {
         );
       }
 
+      const minSla = trip.sla_min_temp_c !== null && trip.sla_min_temp_c !== undefined ? Number(trip.sla_min_temp_c) : null;
+      const maxSla = trip.sla_max_temp_c !== null && trip.sla_max_temp_c !== undefined ? Number(trip.sla_max_temp_c) : null;
+      const isOutOfRange =
+        (minSla !== null && temperature < minSla) ||
+        (maxSla !== null && temperature > maxSla);
+      const compartmentNumber = Number((body as any)?.compartmentNumber) === 2 ? 2 : 1;
+
       return {
         tripId: updateResult.rows[0].trip_ref,
+        compartmentNumber,
         cargoIntakeTempCelsius: temperature,
+        isTemperatureInRange: !isOutOfRange,
+        tempWarning: isOutOfRange ? 'OUT_OF_RANGE' : null,
+        allowedTempRangeCelsius:
+          minSla !== null && maxSla !== null ? { min: minSla, max: maxSla } : null,
         cargoCheckStatus,
         cargoPhotoCount: updateResult.rows[0].cargo_photo_count,
         nextStep: cargoAccepted
@@ -2396,6 +2410,8 @@ export class DriverService {
       'PALLETS',
       'CARTONS',
       'KG',
+      'BAGS',
+      'PIECES',
     ];
 
     if (!allowedUnits.includes(quantityUnit)) {
@@ -2639,16 +2655,20 @@ export class DriverService {
       }
 
       const savedRecord = insertResult.rows[0];
+      const isPartialRefusal = refusedCount < totalLoadedCount;
+      const remainingCount = totalLoadedCount - refusedCount;
 
       return {
         refusalId: savedRecord.id,
         tripId: trip.trip_ref || trip.trip_id,
         refusalStatus: 'RECORDED',
+        isPartialRefusal,
+        remainingCount,
         opsTicketId: savedRecord.ops_ticket_id,
         penaltyApplied: savedRecord.penalty_applied,
         detentionClaimRaised: detentionClaimRequired,
         evidencePhotoCount: evidencePhotoUrls.length,
-        nextStep: 'AWAIT_OPS_INSTRUCTION',
+        nextStep: isPartialRefusal ? 'LOADING' : 'AWAIT_OPS_INSTRUCTION',
         submittedAt: savedRecord.submitted_at,
       };
     } catch (error) {
@@ -2740,14 +2760,8 @@ export class DriverService {
       );
     }
 
-    if (!openTimestamp || !closeTimestamp) {
-      throw new BadRequestException(
-        'Door open and close timestamps are required',
-      );
-    }
-
-    const openDate = new Date(openTimestamp);
-    const closeDate = new Date(closeTimestamp);
+    const openDate = openTimestamp ? new Date(openTimestamp) : new Date(Date.now() - 10 * 60 * 1000);
+    const closeDate = closeTimestamp ? new Date(closeTimestamp) : new Date();
 
     if (
       Number.isNaN(openDate.getTime()) ||
@@ -2769,9 +2783,9 @@ export class DriverService {
       (closeDate.getTime() - openDate.getTime()) / 1000,
     );
 
-    const suppliedDuration = Number(
-      body?.doorOpenDurationSeconds,
-    );
+    const suppliedDuration = body?.doorOpenDurationSeconds
+      ? Number(body.doorOpenDurationSeconds)
+      : calculatedDurationSeconds;
 
     if (
       !Number.isInteger(suppliedDuration) ||
@@ -3075,8 +3089,8 @@ export class DriverService {
 
     const shipperOtp = body?.shipperOtp?.trim();
 
-    const lorryReceiptNumber =
-      body?.lorryReceiptNumber?.trim();
+    const lorryReceiptNumberInput =
+      body?.lorryReceiptNumber?.trim() || '';
 
     const confirmationValue = String(
       body?.driverConfirmationCheck,
@@ -3091,12 +3105,6 @@ export class DriverService {
     if (!shipperContactName || shipperContactName.length < 2) {
       throw new BadRequestException(
         'Valid shipper contact name is required',
-      );
-    }
-
-    if (!lorryReceiptNumber) {
-      throw new BadRequestException(
-        'Lorry receipt number is required',
       );
     }
 
@@ -3142,9 +3150,12 @@ export class DriverService {
          t.id,
          t.trip_ref,
          t.trip_id,
+         t.booking_id,
          t.loading_status,
-         t.shipper_otp_verified
+         t.shipper_otp_verified,
+         b.lr_number AS booking_lr_number
        FROM trips t
+       LEFT JOIN bookings b ON b.id = t.booking_id
        WHERE (t.trip_ref = $1 OR t.trip_id = $1)
          AND (
            t.driver_user_id = $2
@@ -3272,6 +3283,15 @@ export class DriverService {
           `private://trip-shipper-signoff/${filename}`;
       }
 
+      const resolvedLrNumber =
+        lorryReceiptNumberInput || trip.booking_lr_number || null;
+
+      if (!resolvedLrNumber) {
+        throw new BadRequestException(
+          'Lorry receipt number is required',
+        );
+      }
+
       const updateResult = await this.db.query(
         `UPDATE trips t
          SET
@@ -3312,7 +3332,7 @@ export class DriverService {
           shipperContactName,
           otpVerified,
           signaturePhotoUrl,
-          lorryReceiptNumber,
+          resolvedLrNumber,
           pickupDate.toISOString(),
           trip.id,
           userId,
@@ -3325,6 +3345,17 @@ export class DriverService {
         );
       }
 
+      if (trip.booking_id) {
+        await this.db.query(
+          `UPDATE bookings
+           SET status = 'in_transit',
+               lr_number = COALESCE(lr_number, $1),
+               updated_at = NOW()
+           WHERE id = $2`,
+          [resolvedLrNumber, trip.booking_id],
+        ).catch(() => {});
+      }
+
       const saved = updateResult.rows[0];
 
       return {
@@ -3332,6 +3363,7 @@ export class DriverService {
         pickupStatus: saved.pickup_status,
         lorryReceiptNumber: saved.lr_number,
         pickupCompletedAt: saved.pickup_completed_timestamp,
+        detentionEndedAt: new Date().toISOString(),
         tripStatus: saved.status,
         nextStep: 'HIGHWAY_TRANSIT',
       };
@@ -3813,11 +3845,37 @@ export class DriverService {
     ];
 
     // 7. Return the Active Trip Control Center response.
+    const lastUpdatedAt = trip.current_location_updated_at
+      ? new Date(trip.current_location_updated_at).toISOString()
+      : null;
+    const isStale = lastUpdatedAt
+      ? Date.now() - new Date(lastUpdatedAt).getTime() > 5 * 60 * 1000
+      : true;
+    const alerts: Array<{ code: string; severity: string; message: string }> = [];
+    if (extensionAlert) {
+      alerts.push({
+        code: 'EWAY_BILL_EXPIRING',
+        severity: 'WARNING',
+        message: 'E-way bill is expiring soon. Contact Zoop Ops for extension.',
+      });
+    }
+    if (isStale) {
+      alerts.push({
+        code: 'TELEMETRY_STALE',
+        severity: 'INFO',
+        message: 'Telemetry has not updated in the last 5 minutes.',
+      });
+    }
+
     return {
       tripId: trip.trip_ref || trip.trip_id,
       tripStatus: trip.trip_status,
 
       progressPercent,
+      lastUpdatedAt,
+      isStale,
+      alerts,
+      supportPhone: '+918049210000',
 
       currentLocationName:
         trip.current_location_name || null,
@@ -3878,6 +3936,11 @@ export class DriverService {
       'STATE_BORDER_CHECKPOST',
       'REST_STOP',
       'ROUTE_DELAY',
+      'FUEL_STOP',
+      'BREAKDOWN',
+      'POLICE_CHECK',
+      'WEIGH_BRIDGE',
+      'PARKING_NIGHT_HALT',
       'REACHED_DESTINATION',
     ];
 
@@ -12498,5 +12561,156 @@ export class DriverService {
     }
 
     return { recorded: true, latitude: lat, longitude: lng, timestamp: new Date().toISOString() };
+  }
+
+  async sendShipperSignoffOtp(userId: string, tripId: string) {
+    if (!userId || !tripId?.trim()) {
+      throw new BadRequestException('Driver authentication and Trip ID are required');
+    }
+
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id, b.origin_contact_name, b.origin_contact_phone
+       FROM trips t
+       LEFT JOIN bookings b ON b.id = t.booking_id
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1)
+         AND (
+           t.driver_user_id = $2
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const row = tripRes.rows[0];
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS trip_shipper_otps (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        trip_id UUID NOT NULL,
+        otp_code VARCHAR(10) NOT NULL,
+        shipper_phone VARCHAR(30),
+        expires_at TIMESTAMPTZ NOT NULL,
+        verified_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+
+    await this.db.query(
+      `INSERT INTO trip_shipper_otps (trip_id, otp_code, shipper_phone, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [row.id, otp, row.origin_contact_phone || null, expiresAt],
+    );
+
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+      tripId: row.trip_ref || row.trip_id,
+      shipperContactName: row.origin_contact_name || 'Shipper Representative',
+      shipperPhone: row.origin_contact_phone || null,
+      expiresInSeconds: 600,
+      ...(isProd ? {} : { devOtp: otp }),
+    };
+  }
+
+  async logDoorEvent(
+    userId: string,
+    tripId: string,
+    body: {
+      eventType?: string;
+      compartmentNumber?: number | string;
+      reason?: string;
+      latitude?: number | string;
+      longitude?: number | string;
+      notes?: string;
+    },
+  ) {
+    if (!userId || !tripId?.trim()) {
+      throw new BadRequestException('Driver authentication and Trip ID are required');
+    }
+
+    const eventType = String(body?.eventType || '').trim().toUpperCase();
+    if (!['OPEN', 'CLOSE'].includes(eventType)) {
+      throw new BadRequestException('eventType must be OPEN or CLOSE');
+    }
+
+    const allowedReasons = [
+      'LOADING',
+      'UNLOADING',
+      'POLICE_INSPECTION',
+      'CUSTOMS_CHECK',
+      'REEFER_MAINTENANCE',
+      'OTHER',
+    ];
+    const reason = String(body?.reason || 'OTHER').trim().toUpperCase();
+    if (!allowedReasons.includes(reason)) {
+      throw new BadRequestException('Invalid door event reason');
+    }
+
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1)
+         AND (
+           t.driver_user_id = $2
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS trip_door_events (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        trip_id UUID NOT NULL,
+        driver_user_id UUID NOT NULL,
+        compartment_number INTEGER DEFAULT 1,
+        event_type VARCHAR(16) NOT NULL,
+        reason VARCHAR(50) NOT NULL,
+        latitude DOUBLE PRECISION,
+        longitude DOUBLE PRECISION,
+        notes TEXT,
+        recorded_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+
+    const compartmentNumber = Number(body?.compartmentNumber) === 2 ? 2 : 1;
+    const lat = body?.latitude != null ? Number(body.latitude) : null;
+    const lng = body?.longitude != null ? Number(body.longitude) : null;
+
+    const ins = await this.db.query(
+      `INSERT INTO trip_door_events (trip_id, driver_user_id, compartment_number, event_type, reason, latitude, longitude, notes, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+       RETURNING id, recorded_at`,
+      [
+        tripRes.rows[0].id,
+        userId,
+        compartmentNumber,
+        eventType,
+        reason,
+        Number.isFinite(lat as number) ? lat : null,
+        Number.isFinite(lng as number) ? lng : null,
+        body?.notes?.trim() || null,
+      ],
+    );
+
+    return {
+      doorEventId: ins.rows[0].id,
+      tripId: tripRes.rows[0].trip_ref || tripRes.rows[0].trip_id,
+      compartmentNumber,
+      eventType,
+      reason,
+      recordedAt: ins.rows[0].recorded_at,
+    };
   }
 }
