@@ -2630,7 +2630,7 @@ export class DriverService {
          )
          VALUES (
            $1, $2, $3, $4, $5,
-           $6, $7, $8, $9, $10::BIGINT,
+           $6, $7, $8, $9, $10,
            $11, $12, NULL, FALSE, NOW()
          )
          RETURNING id, ops_ticket_id, penalty_applied, submitted_at`,
