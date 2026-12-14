@@ -263,9 +263,10 @@ export class DriverService {
 
     // Check driver account
     const driverResult = await this.db.query(
-      `SELECT id, duty_status
-       FROM drivers
-       WHERE user_id = $1
+      `SELECT d.id, d.duty_status, COALESCE(d.partner_role, u.partner_role) AS partner_role
+       FROM drivers d
+       JOIN users u ON u.id = d.user_id
+       WHERE d.user_id = $1
        LIMIT 1`,
       [userId],
     );
@@ -275,6 +276,8 @@ export class DriverService {
         'Driver account not found.',
       );
     }
+    const partnerRole = String(driverResult.rows[0].partner_role || '').toUpperCase();
+    const isEmployedDriver = partnerRole === 'DRIVER';
 
     // =================================================
     // GO ONLINE VALIDATION
@@ -319,13 +322,15 @@ export class DriverService {
         [userId],
       );
 
-      const requiredSections = [
-        'personalKyc',
-        'vehicleKyc',
-        'hygieneReefer',
-        'bankPennyDrop',
-        'backgroundCheck',
-      ];
+      const requiredSections = isEmployedDriver
+        ? ['personalKyc', 'bankPennyDrop', 'backgroundCheck']
+        : [
+            'personalKyc',
+            'vehicleKyc',
+            'hygieneReefer',
+            'bankPennyDrop',
+            'backgroundCheck',
+          ];
 
       const allVerified = requiredSections.every(
         (section) => {
@@ -1913,17 +1918,40 @@ export class DriverService {
                AND fta.driver_id = d.id
            )
          )
-       RETURNING t.trip_ref, t.trip_id, t.status`,
+       RETURNING t.trip_ref, t.trip_id, t.status, t.booking_id, t.vehicle_id, d.id AS driver_id`,
       [tripId.trim(), userId, latitude, longitude],
     );
 
     if (result.rows.length === 0) {
+      // Check if it was already accepted by another driver
+      const takenCheck = await this.db.query(
+        `SELECT status, driver_user_id FROM trips WHERE trip_ref = $1 OR trip_id = $1 LIMIT 1`,
+        [tripId.trim()],
+      );
+      if (takenCheck.rows.length > 0 && takenCheck.rows[0].driver_user_id && takenCheck.rows[0].driver_user_id !== userId) {
+        throw new ConflictException({
+          code: 'OFFER_ALREADY_TAKEN',
+          message: 'This dispatch offer has already been accepted by another driver.',
+        });
+      }
       throw new NotFoundException(
         'Dispatch offer not found, expired, or not assigned to this driver',
       );
     }
 
     const acceptedTrip = result.rows[0];
+    if (acceptedTrip.booking_id) {
+      await this.db.query(
+        `UPDATE bookings
+         SET assigned_driver_id = $1,
+             assigned_vehicle_id = COALESCE($2, assigned_vehicle_id),
+             status = CASE WHEN status IN ('searching', 'escalated_to_ops') THEN 'assigned' ELSE status END,
+             updated_at = NOW()
+         WHERE id = $3
+           AND (assigned_driver_id IS NULL OR assigned_driver_id = $1)`,
+        [acceptedTrip.driver_id, acceptedTrip.vehicle_id || null, acceptedTrip.booking_id],
+      ).catch(() => {});
+    }
 
     return {
       tripId:
@@ -12147,5 +12175,221 @@ export class DriverService {
       bankAccount: bRes.rows[0] || null,
       backgroundCheck: bgRes.rows[0] || null,
     };
+  }
+
+  async getDriverTrips(userId: string, statusFilter?: string) {
+    const filter = String(statusFilter || 'all').toLowerCase();
+    const dRes = await this.db.query(`SELECT id FROM drivers WHERE user_id = $1 LIMIT 1`, [userId]);
+    const driverId = dRes.rows[0]?.id;
+    if (!driverId) return { trips: [] };
+
+    const res = await this.db.query(
+      `SELECT
+         b.id,
+         b.booking_ref,
+         b.lr_number,
+         b.status,
+         b.origin_city,
+         b.origin_address,
+         b.origin_lat,
+         b.origin_lng,
+         b.destination_city,
+         b.destination_address,
+         b.destination_lat,
+         b.destination_lng,
+         b.total_distance_km,
+         b.target_setpoint_c,
+         b.scheduled_pickup_at,
+         b.created_at,
+         t.trip_ref,
+         t.status AS trip_status
+       FROM bookings b
+       LEFT JOIN LATERAL (
+         SELECT trip_ref, status FROM trips WHERE booking_id = b.id ORDER BY created_at DESC LIMIT 1
+       ) t ON TRUE
+       WHERE b.assigned_driver_id = $1
+       ORDER BY b.created_at DESC
+       LIMIT 50`,
+      [driverId],
+    );
+
+    const rows = res.rows.filter((r: any) => {
+      const s = String(r.status || '').toLowerCase();
+      if (filter === 'active') {
+        return ['assigned', 'pre_cooling', 'at_pickup', 'loading', 'in_transit', 'at_checkpoint', 'at_delivery'].includes(s);
+      }
+      if (filter === 'upcoming') {
+        return ['assigned', 'scheduled'].includes(s);
+      }
+      if (filter === 'completed') {
+        return ['delivered', 'disputed', 'cancelled'].includes(s);
+      }
+      return true;
+    });
+
+    return { trips: rows };
+  }
+
+  async getPendingOffers(userId: string) {
+    const dRes = await this.db.query(
+      `SELECT id, duty_status, assigned_vehicle_id FROM drivers WHERE user_id = $1 LIMIT 1`,
+      [userId],
+    );
+    const driver = dRes.rows[0];
+    if (!driver) return { offers: [] };
+
+    const res = await this.db.query(
+      `SELECT
+         b.id AS booking_id,
+         COALESCE(t.trip_ref, b.booking_ref) AS trip_id,
+         b.booking_ref,
+         b.origin_city,
+         b.origin_address,
+         b.origin_lat,
+         b.origin_lng,
+         b.destination_city,
+         b.destination_address,
+         b.destination_lat,
+         b.destination_lng,
+         b.total_distance_km,
+         b.target_setpoint_c,
+         b.vehicle_class,
+         b.scheduled_pickup_at,
+         b.created_at,
+         GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '2 minutes') - NOW()))::int) AS expires_in_seconds
+       FROM bookings b
+       LEFT JOIN LATERAL (
+         SELECT trip_ref, offer_expires_at, status FROM trips WHERE booking_id = b.id ORDER BY created_at DESC LIMIT 1
+       ) t ON TRUE
+       WHERE b.status IN ('searching', 'escalated_to_ops')
+         AND b.assigned_driver_id IS NULL
+       ORDER BY b.created_at DESC
+       LIMIT 10`,
+    );
+
+    return { offers: res.rows };
+  }
+
+  async getDriverTripDetail(userId: string, tripId: string) {
+    const dRes = await this.db.query(`SELECT id FROM drivers WHERE user_id = $1 LIMIT 1`, [userId]);
+    const driverId = dRes.rows[0]?.id || null;
+
+    const res = await this.db.query(
+      `SELECT
+         b.*,
+         t.trip_ref,
+         t.status AS trip_status,
+         u_cust.mobile_number AS shipper_phone,
+         u_cust.full_name AS shipper_name,
+         cov.consignee_mobile AS consignee_phone
+       FROM bookings b
+       LEFT JOIN LATERAL (
+         SELECT trip_ref, status FROM trips WHERE booking_id = b.id ORDER BY created_at DESC LIMIT 1
+       ) t ON TRUE
+       LEFT JOIN customer_profiles cp ON cp.id = b.customer_id
+       LEFT JOIN users u_cust ON u_cust.id = cp.user_id
+       LEFT JOIN LATERAL (
+         SELECT consignee_mobile FROM consignee_otp_verifications WHERE booking_id = b.id ORDER BY updated_at DESC NULLS LAST LIMIT 1
+       ) cov ON TRUE
+       WHERE (b.id::text = $1 OR b.booking_ref = $1 OR t.trip_ref = $1)
+         AND ($2::uuid IS NULL OR b.assigned_driver_id = $2 OR b.assigned_driver_id IS NULL)
+       LIMIT 1`,
+      [tripId.trim(), driverId],
+    );
+
+    if (!res.rows.length) {
+      throw new NotFoundException('Trip not found.');
+    }
+    const row = res.rows[0];
+    const s = String(row.status || '').toLowerCase();
+    const nextStep =
+      s === 'assigned'
+        ? 'PRE_TRIP_INSPECTION'
+        : s === 'pre_cooling'
+          ? 'REEFER_PRECOOLING'
+          : s === 'at_pickup'
+            ? 'CARGO_CONDITION_CHECK'
+            : s === 'loading'
+              ? 'LOADING_AND_SIGNOFF'
+              : s === 'in_transit' || s === 'at_checkpoint'
+                ? 'IN_TRANSIT_TRACKING'
+                : s === 'at_delivery'
+                  ? 'DELIVERY_HANDOVER'
+                  : 'COMPLETED';
+
+    return {
+      bookingId: row.id,
+      tripId: row.trip_ref || row.booking_ref,
+      bookingRef: row.booking_ref,
+      status: row.status,
+      tripStatus: row.trip_status || row.status,
+      nextStep,
+      pickup: {
+        city: row.origin_city,
+        address: row.origin_address,
+        latitude: row.origin_lat != null ? Number(row.origin_lat) : null,
+        longitude: row.origin_lng != null ? Number(row.origin_lng) : null,
+        contactName: row.shipper_name || 'Shipper',
+        contactPhone: row.shipper_phone || null,
+      },
+      drop: {
+        city: row.destination_city,
+        address: row.destination_address,
+        latitude: row.destination_lat != null ? Number(row.destination_lat) : null,
+        longitude: row.destination_lng != null ? Number(row.destination_lng) : null,
+        contactPhone: row.consignee_phone || null,
+      },
+      totalDistanceKm: row.total_distance_km != null ? Number(row.total_distance_km) : null,
+      targetSetpointC: row.target_setpoint_c != null ? Number(row.target_setpoint_c) : null,
+    };
+  }
+
+  async recordLocationPing(
+    userId: string,
+    body: { latitude: number; longitude: number; speedKmph?: number; batteryPercentage?: number },
+  ) {
+    const lat = Number(body?.latitude);
+    const lng = Number(body?.longitude);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      throw new BadRequestException('Valid latitude and longitude are required.');
+    }
+
+    await this.db.query(
+      `UPDATE users
+       SET last_known_latitude = $1,
+           last_known_longitude = $2,
+           device_battery_percent = COALESCE($3, device_battery_percent),
+           last_ping_at = NOW()
+       WHERE id = $4`,
+      [lat, lng, body?.batteryPercentage ?? null, userId],
+    ).catch(() => {});
+
+    const activeRes = await this.db.query(
+      `SELECT b.id AS booking_id, b.assigned_vehicle_id, b.target_setpoint_c
+       FROM bookings b
+       JOIN drivers d ON d.id = b.assigned_driver_id
+       WHERE d.user_id = $1 AND b.status IN ('assigned', 'pre_cooling', 'at_pickup', 'loading', 'in_transit', 'at_checkpoint', 'at_delivery')
+       ORDER BY b.updated_at DESC
+       LIMIT 1`,
+      [userId],
+    );
+
+    if (activeRes.rows.length > 0) {
+      const active = activeRes.rows[0];
+      await this.db.query(
+        `INSERT INTO telematics_snapshots (booking_id, vehicle_id, latitude, longitude, speed_kmph, chamber_temp_c, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [
+          active.booking_id,
+          active.assigned_vehicle_id || null,
+          lat,
+          lng,
+          body?.speedKmph != null ? Number(body.speedKmph) : null,
+          active.target_setpoint_c != null ? Number(active.target_setpoint_c) : null,
+        ],
+      ).catch(() => {});
+    }
+
+    return { recorded: true, latitude: lat, longitude: lng, timestamp: new Date().toISOString() };
   }
 }

@@ -767,6 +767,66 @@ export class DriverController {
     };
   }
 
+  @Get('trips')
+  @UseGuards(JwtAuthGuard)
+  async getDriverTrips(
+    @CurrentUser('userId') userId: string,
+    @Query('status') status?: string,
+  ) {
+    const data = await this.driverService.getDriverTrips(userId, status);
+    return {
+      success: true,
+      message: 'Driver trips retrieved successfully',
+      data,
+    };
+  }
+
+  @Get('trips/offers')
+  @UseGuards(JwtAuthGuard)
+  async getPendingOffers(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getPendingOffers(userId);
+    return {
+      success: true,
+      message: 'Pending dispatch offers retrieved successfully',
+      data,
+    };
+  }
+
+  @Get('trips/:tripId')
+  @UseGuards(JwtAuthGuard)
+  async getDriverTripDetail(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.getDriverTripDetail(userId, tripId);
+    return {
+      success: true,
+      message: 'Trip details retrieved successfully',
+      data,
+    };
+  }
+
+  @Post('location/ping')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async recordLocationPing(
+    @CurrentUser('userId') userId: string,
+    @Body()
+    body: {
+      latitude: number;
+      longitude: number;
+      speedKmph?: number;
+      batteryPercentage?: number;
+    },
+  ) {
+    const data = await this.driverService.recordLocationPing(userId, body);
+    return {
+      success: true,
+      message: 'Location ping recorded',
+      data,
+    };
+  }
+
   // API 10.1 - Accept Dispatch Job Offer
   @Post('trips/:tripId/accept')
   @UseGuards(JwtAuthGuard)

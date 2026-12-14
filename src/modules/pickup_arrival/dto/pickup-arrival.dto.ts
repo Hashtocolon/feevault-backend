@@ -32,9 +32,10 @@ export class PickupArrivalDto {
   @Min(0)
   odometerAtPickupKm: number;
 
+  @IsOptional()
   @IsString()
   @MaxLength(100)
-  dockNumber: string;
+  dockNumber?: string;
 
   @IsOptional()
   @IsString()

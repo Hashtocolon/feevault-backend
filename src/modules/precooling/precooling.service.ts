@@ -138,6 +138,7 @@ export class PrecoolingService {
 
       if (!temperaturePassed) {
         throw new BadRequestException({
+          code: 'NOT_YET_IN_BAND',
           message:
             'Chamber temperature is outside the configured allowable band. Continue cooling.',
           data: {
@@ -147,7 +148,7 @@ export class PrecoolingService {
             targetSetpointCelsius:
               dto.targetSetpointCelsius,
             toleranceCelsius: tolerance,
-            preCoolingStatus: 'NOT_PASSED',
+            preCoolingStatus: 'NOT_YET_IN_BAND',
           },
         });
       }
