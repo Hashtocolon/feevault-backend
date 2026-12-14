@@ -2951,6 +2951,20 @@ export class DriverService {
       }
 
       // Save trip-level loading data and compartment-level data.
+      const dupSeal = await this.db.query(
+        `SELECT id FROM trips
+         WHERE bolt_seal_number = $1
+           AND id <> $2
+           AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'CANCELED')
+         LIMIT 1`,
+        [boltSealNumber, trip.id],
+      );
+      if (dupSeal.rows.length > 0) {
+        throw new ConflictException(
+          'This bolt seal number is already in use on another active trip',
+        );
+      }
+
       const updateResult = await this.db.query(
         `WITH authorized_trip AS (
            SELECT t.id, t.trip_ref, t.trip_id
@@ -3039,6 +3053,12 @@ export class DriverService {
         );
       }
 
+      const chamberTempAtDoorClose =
+        (body as any)?.chamberTempAtDoorCloseCelsius != null &&
+        String((body as any).chamberTempAtDoorCloseCelsius).trim() !== ''
+          ? Number((body as any).chamberTempAtDoorCloseCelsius)
+          : null;
+
       return {
         tripId:
           updateResult.rows[0].trip_ref ||
@@ -3048,6 +3068,9 @@ export class DriverService {
         palletCount,
         cartonCount,
         doorOpenDurationSeconds: calculatedDurationSeconds,
+        chamberTempAtDoorCloseCelsius: Number.isFinite(chamberTempAtDoorClose as number)
+          ? chamberTempAtDoorClose
+          : null,
         boltSealNumber,
         loadingPhotoCount: loadingPhotoUrls.length,
         nextStep: 'SHIPPER_SIGNOFF',
@@ -3198,14 +3221,33 @@ export class DriverService {
     let otpVerified = false;
 
     if (shipperOtp) {
-      // Do not trust a six-digit value without prior verification.
-      if (trip.shipper_otp_verified !== true) {
-        throw new BadRequestException(
-          'Shipper OTP has not been verified. Complete the OTP verification flow first or use the signature photo fallback.',
-        );
-      }
+      if (trip.shipper_otp_verified === true) {
+        otpVerified = true;
+      } else {
+        const otpRow = await this.db.query(
+          `SELECT id FROM trip_shipper_otps
+           WHERE trip_id = $1
+             AND otp_code = $2
+             AND verified_at IS NULL
+             AND expires_at > NOW()
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [trip.id, shipperOtp],
+        ).catch(() => ({ rows: [] as any[] }));
 
-      otpVerified = true;
+        if (!otpRow.rows.length) {
+          throw new BadRequestException(
+            'Invalid or expired shipper OTP. Request a new OTP via /pickup/signoff/send-otp or use the signature photo fallback.',
+          );
+        }
+
+        await this.db.query(
+          `UPDATE trip_shipper_otps SET verified_at = NOW() WHERE id = $1`,
+          [otpRow.rows[0].id],
+        ).catch(() => {});
+
+        otpVerified = true;
+      }
     }
 
     const isValidImage = (file: any) => {
@@ -3434,6 +3476,10 @@ export class DriverService {
       b.eway_bill_number,
       b.eway_bill_status,
       b.eway_bill_valid_until,
+      b.origin_contact_name,
+      b.origin_contact_phone,
+      b.destination_contact_name,
+      b.destination_contact_phone,
 
       cp.checkpoint_id,
       cp.trip_progress_percent,
@@ -3876,6 +3922,17 @@ export class DriverService {
       isStale,
       alerts,
       supportPhone: '+918049210000',
+      nextStopContact: trip.pickup_status === 'COMPLETED'
+        ? {
+            role: 'CONSIGNEE',
+            name: trip.destination_contact_name || null,
+            phone: trip.destination_contact_phone || null,
+          }
+        : {
+            role: 'SHIPPER',
+            name: trip.origin_contact_name || null,
+            phone: trip.origin_contact_phone || null,
+          },
 
       currentLocationName:
         trip.current_location_name || null,
