@@ -2867,7 +2867,6 @@ export class DriverService {
     }
 
     // Find the trip and verify driver ownership.
-    // Also require the selected compartment to exist.
     const tripResult = await this.db.query(
       `SELECT
          t.id,
@@ -2891,19 +2890,9 @@ export class DriverService {
                AND d.user_id = $2
            )
          )
-         AND EXISTS (
-           SELECT 1
-           FROM trip_compartments tc
-           WHERE (
-             (tc.trip_ref = t.trip_ref AND tc.trip_ref IS NOT NULL)
-             OR
-             (tc.trip_id = t.trip_id AND tc.trip_id IS NOT NULL)
-           )
-           AND tc.compartment_number = $3
-         )
        ORDER BY t.created_at DESC
        LIMIT 1`,
-      [tripId, userId, compartmentNumber],
+      [tripId, userId],
     );
 
     if (tripResult.rows.length === 0) {
@@ -2913,6 +2902,37 @@ export class DriverService {
     }
 
     const trip = tripResult.rows[0];
+
+    // Ensure trip_compartments row exists (sync from trip_compartment_layouts or default compartment 1).
+    const existingComp = await this.db.query(
+      `SELECT id FROM trip_compartments
+       WHERE ((trip_ref = $1 AND trip_ref IS NOT NULL) OR (trip_id = $2 AND trip_id IS NOT NULL))
+         AND compartment_number = $3
+       LIMIT 1`,
+      [trip.trip_ref, trip.trip_id, compartmentNumber],
+    );
+
+    if (existingComp.rows.length === 0) {
+      const layoutCheck = await this.db.query(
+        `SELECT compartment_count FROM trip_compartment_layouts
+         WHERE (trip_id = $1 OR trip_id = $2)
+           AND layout_status = 'CONFIRMED'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [trip.trip_ref, trip.trip_id],
+      );
+      const allowedCount = layoutCheck.rows[0]?.compartment_count ?? 1;
+      if (compartmentNumber > allowedCount) {
+        throw new NotFoundException(
+          'Trip or assigned compartment not found for this driver',
+        );
+      }
+      await this.db.query(
+        `INSERT INTO trip_compartments (trip_ref, trip_id, compartment_number)
+         VALUES ($1, $2, $3)`,
+        [trip.trip_ref, trip.trip_id, compartmentNumber],
+      );
+    }
 
     const storageDirectory = resolve(
       process.cwd(),
