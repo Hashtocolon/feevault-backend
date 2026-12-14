@@ -13,6 +13,7 @@ import {
   UseInterceptors,
   BadRequestException,
   Param,
+  Query,
 } from '@nestjs/common';
 
 import { FileInterceptor, FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -177,6 +178,21 @@ export class DriverController {
   // API 8.1: APPLICATION VERIFICATION STATUS
   // GET /api/v1/driver/profile/verification-status
   // =====================================================
+
+  @Get('kyc/file-url')
+  @UseGuards(JwtAuthGuard)
+  async getSignedKycFileUrl(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('ref') ref: string,
+  ) {
+    const data = await this.driverService.getSignedKycFileUrl(userId, role, ref);
+    return {
+      success: true,
+      message: 'Signed document URL generated successfully',
+      data,
+    };
+  }
 
   @Get('onboarding')
   @UseGuards(JwtAuthGuard)

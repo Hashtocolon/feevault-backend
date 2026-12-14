@@ -43,7 +43,7 @@ export class DriverService {
     const timestamp = Math.floor(Date.now() / 1000);
     const fullFolder = `zoopp/${folder}`;
     const signature = createHash('sha1')
-      .update(`folder=${fullFolder}&timestamp=${timestamp}${apiSecret}`)
+      .update(`folder=${fullFolder}&timestamp=${timestamp}&type=authenticated${apiSecret}`)
       .digest('hex');
 
     const form = new FormData();
@@ -55,6 +55,7 @@ export class DriverService {
     form.append('api_key', apiKey);
     form.append('timestamp', String(timestamp));
     form.append('folder', fullFolder);
+    form.append('type', 'authenticated');
     form.append('signature', signature);
 
     const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, {
@@ -62,10 +63,65 @@ export class DriverService {
       body: form,
     });
     const json: any = await res.json();
-    if (!res.ok || !json?.secure_url) {
+    if (!res.ok || !json?.public_id) {
       throw new BadRequestException(json?.error?.message || 'Cloudinary file upload failed.');
     }
-    return String(json.secure_url);
+    return `cloudinary-auth://${json.resource_type || 'image'}/${json.public_id}`;
+  }
+
+  async getSignedKycFileUrl(userId: string, role: string, fileRef: string) {
+    const cleanRef = String(fileRef || '').trim();
+    if (!cleanRef) {
+      throw new BadRequestException('File reference is required.');
+    }
+
+    const isAdmin = ['admin', 'super_admin', 'ops'].includes(String(role || '').toLowerCase());
+    if (!isAdmin) {
+      // Verify the requesting user owns this document
+      const ownership = await this.db.query(
+        `SELECT 1 FROM driver_profiles WHERE user_id = $1 AND ($2 IN (aadhaar_front_photo_url, dl_front_photo_url, dl_back_photo_url))
+         UNION ALL
+         SELECT 1 FROM vehicles WHERE owner_user_id = $1 AND ($2 IN (rc_doc_url, insurance_doc_url, goods_insurance_doc_url, fitness_doc_url, permit_doc_url, emission_doc_url, tax_doc_url, calibration_cert_url, pest_control_cert_url, container_interior_photo_url))
+         UNION ALL
+         SELECT 1 FROM driver_background_verifications WHERE user_id = $1 AND document_url = $2
+         LIMIT 1`,
+        [userId, cleanRef],
+      );
+      if (!ownership.rows.length) {
+        throw new BadRequestException('You do not have permission to access this document.');
+      }
+    }
+
+    if (!cleanRef.startsWith('cloudinary-auth://')) {
+      return { signedUrl: cleanRef, expiresInSeconds: 900 };
+    }
+
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
+    const apiKey = process.env.CLOUDINARY_API_KEY || '';
+    const apiSecret = process.env.CLOUDINARY_API_SECRET || '';
+    if (!cloudName || !apiKey || !apiSecret) {
+      throw new BadRequestException('Cloudinary is not configured.');
+    }
+
+    const rest = cleanRef.replace('cloudinary-auth://', '');
+    const slashIdx = rest.indexOf('/');
+    const resourceType = slashIdx > 0 ? rest.slice(0, slashIdx) : 'image';
+    const publicId = slashIdx > 0 ? rest.slice(slashIdx + 1) : rest;
+
+    const expiresAt = Math.floor(Date.now() / 1000) + 900; // 15 minutes
+    const signature = createHash('sha1')
+      .update(`expires_at=${expiresAt}&public_id=${publicId}&type=authenticated${apiSecret}`)
+      .digest('hex');
+
+    const signedUrl =
+      `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/download` +
+      `?api_key=${encodeURIComponent(apiKey)}` +
+      `&expires_at=${expiresAt}` +
+      `&public_id=${encodeURIComponent(publicId)}` +
+      `&type=authenticated` +
+      `&signature=${signature}`;
+
+    return { signedUrl, expiresInSeconds: 900 };
   }
 
   async getDashboard(userId: string) {
