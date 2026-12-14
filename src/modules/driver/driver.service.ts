@@ -13364,7 +13364,7 @@ export class DriverService {
     const tripRes = await this.db.query(
       `SELECT t.id, t.trip_ref, t.trip_id, t.lr_number, t.bolt_seal_number,
               t.delivery_outcome, t.pod_submitted_timestamp, t.epod_reference,
-              t.epod_submitted_timestamp, t.status,
+              t.updated_at AS epod_submitted_timestamp, t.status,
               b.origin_city, b.destination_city, b.eway_bill_number
        FROM trips t
        LEFT JOIN bookings b ON b.id = t.booking_id
