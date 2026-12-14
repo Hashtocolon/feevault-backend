@@ -1105,7 +1105,89 @@ export class DriverController {
     };
   }
 
-  // API 22.1 - Trigger Emergency SOS Incident Alert
+  // API 21.2 - Get Manual Temperature Logs History
+  @Get('trips/:tripId/temperature/logs')
+  @UseGuards(JwtAuthGuard)
+  async getManualTemperatureLogs(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.getManualTemperatureLogs(userId, tripId);
+    return { success: true, data };
+  }
+
+  // API 22.1 - Trigger Emergency SOS Incident Alert (trip optional)
+  @Post('emergency/sos')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [{ name: 'evidenceMedia', maxCount: 1 }],
+      { limits: { fileSize: 10 * 1024 * 1024, files: 1 } },
+    ),
+  )
+  async triggerStandaloneSOS(
+    @CurrentUser('userId') userId: string,
+    @Body() body: any,
+    @UploadedFiles() files: { evidenceMedia?: any[] },
+  ) {
+    const data = await this.driverService.triggerEmergencySOS(
+      userId,
+      body?.tripId || null,
+      body,
+      files || {},
+    );
+    return {
+      success: true,
+      message: data.isSilentAlert ? undefined : 'SOS received, ops will call you.',
+      data,
+    };
+  }
+
+  // API 22.2 - Get SOS Incident Status
+  @Get('emergency/sos/:sosId')
+  @UseGuards(JwtAuthGuard)
+  async getSosStatus(
+    @CurrentUser('userId') userId: string,
+    @Param('sosId') sosId: string,
+  ) {
+    const data = await this.driverService.getSosStatus(userId, sosId);
+    return { success: true, data };
+  }
+
+  // API 22.3 - Cancel Non-Silent SOS
+  @Post('emergency/sos/:sosId/cancel')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async cancelSos(
+    @CurrentUser('userId') userId: string,
+    @Param('sosId') sosId: string,
+    @Body() body: { reason?: string },
+  ) {
+    const data = await this.driverService.cancelSos(userId, sosId, body);
+    return { success: true, message: 'SOS cancelled', data };
+  }
+
+  // API 22.4 - Attach Evidence Media to Existing SOS
+  @Post('emergency/sos/:sosId/media')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [{ name: 'evidenceMedia', maxCount: 1 }],
+      { limits: { fileSize: 10 * 1024 * 1024, files: 1 } },
+    ),
+  )
+  async attachSosMedia(
+    @CurrentUser('userId') userId: string,
+    @Param('sosId') sosId: string,
+    @UploadedFiles() files: { evidenceMedia?: any[] },
+  ) {
+    const data = await this.driverService.attachSosMedia(userId, sosId, files || {});
+    return { success: true, message: 'SOS media attached', data };
+  }
+
+  // API 22.1 - Trigger Emergency SOS Incident Alert (Trip-Scoped)
   @Post('trips/:tripId/emergency/sos')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -1165,6 +1247,43 @@ export class DriverController {
       data,
     };
   }
+  // API 23.0 - Send Delivery Receiver OTP
+  @Post('trips/:tripId/delivery/send-otp')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async sendDeliveryOtp(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.sendDeliveryOtp(userId, tripId);
+    return { success: true, message: 'Delivery receiver OTP sent', data };
+  }
+
+  // API 23.2 - Start Delivery Unloading (Door Open)
+  @Post('trips/:tripId/delivery/unloading/start')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async startDeliveryUnloading(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.startDeliveryUnloading(userId, tripId);
+    return { success: true, message: 'Unloading started', data };
+  }
+
+  // API 23.3 - Complete Delivery Unloading (Door Close)
+  @Post('trips/:tripId/delivery/unloading/complete')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async completeDeliveryUnloading(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Body() body: { doorExceededReason?: string },
+  ) {
+    const data = await this.driverService.completeDeliveryUnloading(userId, tripId, body || {});
+    return { success: true, message: 'Unloading completed', data };
+  }
+
   // API 23.1 - Record Delivery Arrival & Door Exposure
   @Post('trips/:tripId/delivery/arrival')
   @UseGuards(JwtAuthGuard)

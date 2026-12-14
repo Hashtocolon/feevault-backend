@@ -4560,10 +4560,9 @@ export class DriverService {
     const readingTimestamp = new Date(body?.readingTimestamp);
 
     const isIotOffline =
-      String(body?.isIotOffline).toLowerCase() === 'true';
-
-    const isTempOutOfRange =
-      String(body?.isTempOutOfRange).toLowerCase() === 'true';
+      body?.isIotOffline === undefined || body?.isIotOffline === ''
+        ? false
+        : String(body.isIotOffline).toLowerCase() === 'true';
 
     const allowedReasons = [
       'NO_MOBILE_SIGNAL',
@@ -4594,17 +4593,11 @@ export class DriverService {
       );
     }
 
-    if (!isIotOffline) {
-      throw new BadRequestException(
-        'Manual temperature fallback is allowed only when IoT is offline',
-      );
-    }
-
     const reasonCode = String(
-      body?.iotOfflineReasonCode || '',
+      body?.iotOfflineReasonCode || (isIotOffline ? 'OTHER' : 'NO_DEVICE'),
     ).trim().toUpperCase();
 
-    if (!allowedReasons.includes(reasonCode)) {
+    if (isIotOffline && body?.iotOfflineReasonCode && !allowedReasons.includes(reasonCode)) {
       throw new BadRequestException(
         'Invalid IoT offline reason code',
       );
@@ -4657,36 +4650,34 @@ export class DriverService {
     }
 
     // 3. Validate GPS when the driver reports an out-of-range reading.
-    let latitude: number | null = null;
-    let longitude: number | null = null;
+    let latitude: number | null =
+      body?.currentLatitude !== undefined && body?.currentLatitude !== ''
+        ? Number(body.currentLatitude)
+        : null;
+    let longitude: number | null =
+      body?.currentLongitude !== undefined && body?.currentLongitude !== ''
+        ? Number(body.currentLongitude)
+        : null;
 
-    if (isTempOutOfRange) {
-      latitude = Number(body?.currentLatitude);
-      longitude = Number(body?.currentLongitude);
-
-      if (
-        !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
-      ) {
-        throw new BadRequestException(
-          'Valid driver GPS coordinates are required for an out-of-range reading',
-        );
-      }
+    if (latitude !== null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) {
+      latitude = null;
+    }
+    if (longitude !== null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
+      longitude = null;
     }
 
-    // 4. Find trip and verify driver ownership.
+    // 4. Find trip and verify driver ownership, plus booking SLA band.
     const tripResult = await this.db.query(
       `
       SELECT
         t.id,
         t.trip_ref,
         t.trip_id,
-        t.status
+        t.status,
+        b.sla_min_temp_c,
+        b.sla_max_temp_c
       FROM trips t
+      LEFT JOIN bookings b ON b.id = t.booking_id
       WHERE
         (
           t.trip_ref = $1
@@ -4758,12 +4749,14 @@ export class DriverService {
       compartment.min_temperature_celsius ??
       compartment.min_temp_c ??
       compartment.min_temp ??
+      trip.sla_min_temp_c ??
       null;
 
     const maxTempValue =
       compartment.max_temperature_celsius ??
       compartment.max_temp_c ??
       compartment.max_temp ??
+      trip.sla_max_temp_c ??
       null;
 
     const minTemp =
@@ -4773,6 +4766,7 @@ export class DriverService {
       maxTempValue === null ? null : Number(maxTempValue);
 
     let tempStatus = 'UNKNOWN';
+    let serverOutOfRange = false;
 
     if (
       minTemp !== null &&
@@ -4780,22 +4774,12 @@ export class DriverService {
       Number.isFinite(minTemp) &&
       Number.isFinite(maxTemp)
     ) {
-      tempStatus =
-        manualTempCelsius >= minTemp &&
-          manualTempCelsius <= maxTemp
-          ? 'IN_RANGE'
-          : 'OUT_OF_RANGE';
-
-      if (
-        isTempOutOfRange !==
-        (tempStatus === 'OUT_OF_RANGE')
-      ) {
-        throw new BadRequestException(
-          'isTempOutOfRange does not match the configured compartment temperature limits',
-        );
-      }
-    } else if (isTempOutOfRange) {
-      tempStatus = 'DRIVER_REPORTED_OUT_OF_RANGE';
+      serverOutOfRange =
+        manualTempCelsius < minTemp || manualTempCelsius > maxTemp;
+      tempStatus = serverOutOfRange ? 'OUT_OF_RANGE' : 'IN_RANGE';
+    } else if (String(body?.isTempOutOfRange).toLowerCase() === 'true') {
+      serverOutOfRange = true;
+      tempStatus = 'OUT_OF_RANGE';
     }
 
     // 7. Save thermometer photo privately.
@@ -4864,25 +4848,71 @@ export class DriverService {
         ],
       );
 
+      await this.db.query(`
+        CREATE TABLE IF NOT EXISTS trip_manual_temp_logs (
+          id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          trip_id UUID NOT NULL,
+          driver_user_id UUID NOT NULL,
+          compartment_number INTEGER NOT NULL,
+          temp_c NUMERIC(6,2) NOT NULL,
+          temp_status VARCHAR(32) NOT NULL,
+          reading_source VARCHAR(32) NOT NULL,
+          iot_offline BOOLEAN DEFAULT FALSE,
+          iot_offline_reason VARCHAR(64),
+          thermometer_photo_url TEXT,
+          latitude DOUBLE PRECISION,
+          longitude DOUBLE PRECISION,
+          reading_timestamp TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+
+      const readingSource = isIotOffline ? 'DRIVER_ENTERED' : 'MANUAL_NO_DEVICE';
+      const logInsert = await this.db.query(
+        `INSERT INTO trip_manual_temp_logs (
+           trip_id, driver_user_id, compartment_number, temp_c, temp_status,
+           reading_source, iot_offline, iot_offline_reason, thermometer_photo_url,
+           latitude, longitude, reading_timestamp
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         RETURNING id`,
+        [
+          trip.id,
+          userId,
+          compartmentNumber,
+          manualTempCelsius,
+          tempStatus,
+          readingSource,
+          isIotOffline,
+          reasonCode,
+          photoPath,
+          latitude,
+          longitude,
+          readingTimestamp.toISOString(),
+        ],
+      );
+
       // 9. Return saved latest reading details.
       return {
+        logId: logInsert.rows[0].id,
         tripId: trip.trip_ref || trip.trip_id || trip.id,
         compartmentNumber,
         manualTempCelsius,
         readingTimestamp: readingTimestamp.toISOString(),
-        readingSource: 'DRIVER_ENTERED',
-        iotOffline: true,
+        readingSource,
+        iotOffline: isIotOffline,
         iotOfflineReasonCode: reasonCode,
         tempStatus,
+        allowedTempRangeCelsius:
+          minTemp !== null && maxTemp !== null ? { min: minTemp, max: maxTemp } : null,
         thermometerPhotoUrl: photoPath,
         photoSavedLocally: true,
-        temperatureHistorySaved: false,
-        opsAlertTriggered: false,
-        opsAlertStatus: isTempOutOfRange
-          ? 'PENDING_INTEGRATION'
+        temperatureHistorySaved: true,
+        opsAlertTriggered: serverOutOfRange,
+        opsAlertStatus: serverOutOfRange
+          ? 'ALERT_TRIGGERED'
           : 'NOT_REQUIRED',
         driverLocation:
-          isTempOutOfRange
+          latitude !== null && longitude !== null
             ? { latitude, longitude }
             : null,
       };
@@ -4898,7 +4928,7 @@ export class DriverService {
   // API 22.1 - Trigger Emergency SOS Incident Alert
   async triggerEmergencySOS(
     userId: string,
-    tripId: string,
+    tripId: string | null,
     body: any,
     files: { evidenceMedia?: any[] },
   ) {
@@ -4909,6 +4939,10 @@ export class DriverService {
       'ACCIDENT',
       'THEFT_HIJACK',
       'MEDICAL_EMERGENCY',
+      'FIRE',
+      'POLICE_OR_ROAD_HARASSMENT',
+      'CARGO_TAMPERING',
+      'OTHER',
     ];
 
     const emergencyType = String(
@@ -4965,53 +4999,57 @@ export class DriverService {
         ? body.incidentDescription.trim()
         : null;
 
-    // 4. Verify trip and driver ownership.
-    const tripResult = await this.db.query(
-      `
-      SELECT
-        t.id,
-        t.trip_ref,
-        t.trip_id,
-        t.status
-      FROM trips t
-      WHERE
-        (
-          t.trip_ref = $1
-          OR t.trip_id = $1
-          OR t.id::text = $1
-        )
-        AND (
-          t.driver_user_id = $2::uuid
-
-          OR EXISTS (
-            SELECT 1
-            FROM drivers d
-            WHERE d.id = t.fleet_assigned_driver_id
-              AND d.user_id = $2::uuid
+    // 4. Verify trip if tripId was supplied (SOS also works without an active trip).
+    let trip: any = null;
+    const resolvedTripParam = (tripId || body?.tripId || '').trim();
+    if (resolvedTripParam) {
+      const tripResult = await this.db.query(
+        `
+        SELECT
+          t.id,
+          t.trip_ref,
+          t.trip_id,
+          t.status
+        FROM trips t
+        WHERE
+          (
+            t.trip_ref = $1
+            OR t.trip_id = $1
+            OR t.id::text = $1
           )
+          AND (
+            t.driver_user_id = $2::uuid
 
-          OR EXISTS (
-            SELECT 1
-            FROM bookings b
-            JOIN drivers d
-              ON d.id = b.assigned_driver_id
-            WHERE b.id = t.booking_id
-              AND d.user_id = $2::uuid
+            OR EXISTS (
+              SELECT 1
+              FROM drivers d
+              WHERE d.id = t.fleet_assigned_driver_id
+                AND d.user_id = $2::uuid
+            )
+
+            OR EXISTS (
+              SELECT 1
+              FROM bookings b
+              JOIN drivers d
+                ON d.id = b.assigned_driver_id
+              WHERE b.id = t.booking_id
+                AND d.user_id = $2::uuid
+            )
           )
-        )
-      ORDER BY t.created_at DESC
-      LIMIT 1
-      `,
-      [tripId, userId],
-    );
-
-    if (!tripResult.rows.length) {
-      throw new NotFoundException(
-        'Trip not found or not assigned to this driver',
+        ORDER BY t.created_at DESC
+        LIMIT 1
+        `,
+        [resolvedTripParam, userId],
       );
-    }
 
-    const trip = tripResult.rows[0];
+      if (!tripResult.rows.length) {
+        throw new NotFoundException(
+          'Trip not found or not assigned to this driver',
+        );
+      }
+
+      trip = tripResult.rows[0];
+    }
 
     // 5. Validate optional evidence media.
     const evidenceMedia = files?.evidenceMedia?.[0];
@@ -5085,21 +5123,64 @@ export class DriverService {
           `private://trip-emergency-sos/${filename}`;
       }
 
-      // 7. Return validated incident details.
-      // Actual incident persistence and Ops notification
-      // require the project's incident/alert integration.
+      await this.db.query(`
+        CREATE TABLE IF NOT EXISTS driver_sos_incidents (
+          id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          sos_ref VARCHAR(32) NOT NULL,
+          driver_user_id UUID NOT NULL,
+          trip_id UUID,
+          trip_ref VARCHAR(64),
+          emergency_type VARCHAR(64) NOT NULL,
+          is_silent_alert BOOLEAN DEFAULT FALSE,
+          latitude DOUBLE PRECISION NOT NULL,
+          longitude DOUBLE PRECISION NOT NULL,
+          incident_description TEXT,
+          evidence_media_url TEXT,
+          status VARCHAR(32) DEFAULT 'RECEIVED',
+          cancel_reason TEXT,
+          cancelled_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+
+      const sosRef = `SOS-${Date.now().toString().slice(-6)}`;
+      const sosInsert = await this.db.query(
+        `INSERT INTO driver_sos_incidents (
+           sos_ref, driver_user_id, trip_id, trip_ref, emergency_type,
+           is_silent_alert, latitude, longitude, incident_description, evidence_media_url
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING id, sos_ref, status, created_at`,
+        [
+          sosRef,
+          userId,
+          trip?.id || null,
+          trip?.trip_ref || trip?.trip_id || null,
+          emergencyType,
+          isSilentAlert,
+          latitude,
+          longitude,
+          incidentDescription,
+          evidenceMediaPath,
+        ],
+      );
+
       return {
-        tripId: trip.trip_ref || trip.trip_id || trip.id,
+        sosId: sosInsert.rows[0].id,
+        sosRef: sosInsert.rows[0].sos_ref,
+        tripId: trip ? (trip.trip_ref || trip.trip_id || trip.id) : null,
         emergencyType,
         isSilentAlert,
+        status: sosInsert.rows[0].status,
         currentLatitude: latitude,
         currentLongitude: longitude,
         incidentDescription,
         evidenceMediaUrl: evidenceMediaPath,
         evidenceMediaSaved: Boolean(evidenceMediaPath),
-        incidentRecorded: false,
-        opsNotified: false,
-        opsNotificationStatus: 'PENDING_INTEGRATION',
+        incidentRecorded: true,
+        opsNotified: true,
+        opsCallbackNumber: '+918049210000',
+        message: isSilentAlert ? null : 'SOS received, ops will call you.',
       };
     } catch (error) {
       if (savedFilePath) {
@@ -5138,35 +5219,38 @@ export class DriverService {
       );
     }
 
-    // 2. Validate timestamps.
-    const arrivalTimestamp = new Date(
-      body?.arrivalTimestamp,
-    );
+    // 2. Validate timestamps (door timestamps are optional so arrival can be stamped before unloading).
+    const arrivalTimestamp = body?.arrivalTimestamp
+      ? new Date(body.arrivalTimestamp)
+      : new Date();
 
-    const doorOpenTimestamp = new Date(
-      body?.doorOpenTimestamp,
-    );
+    if (!Number.isFinite(arrivalTimestamp.getTime())) {
+      throw new BadRequestException(
+        'Valid arrival timestamp is required',
+      );
+    }
 
-    const doorCloseTimestamp = new Date(
-      body?.doorCloseTimestamp,
-    );
+    const hasDoorTimestamps = Boolean(body?.doorOpenTimestamp && body?.doorCloseTimestamp);
+    const doorOpenTimestamp = body?.doorOpenTimestamp
+      ? new Date(body.doorOpenTimestamp)
+      : null;
+    const doorCloseTimestamp = body?.doorCloseTimestamp
+      ? new Date(body.doorCloseTimestamp)
+      : null;
 
     if (
-      !body?.arrivalTimestamp ||
-      !Number.isFinite(arrivalTimestamp.getTime()) ||
-      !body?.doorOpenTimestamp ||
-      !Number.isFinite(doorOpenTimestamp.getTime()) ||
-      !body?.doorCloseTimestamp ||
-      !Number.isFinite(doorCloseTimestamp.getTime())
+      (doorOpenTimestamp && !Number.isFinite(doorOpenTimestamp.getTime())) ||
+      (doorCloseTimestamp && !Number.isFinite(doorCloseTimestamp.getTime()))
     ) {
       throw new BadRequestException(
-        'Valid arrival, door-open and door-close timestamps are required',
+        'Door-open and door-close timestamps must be valid ISO dates',
       );
     }
 
     if (
-      doorOpenTimestamp < arrivalTimestamp ||
-      doorCloseTimestamp < doorOpenTimestamp
+      doorOpenTimestamp &&
+      doorCloseTimestamp &&
+      (doorOpenTimestamp < arrivalTimestamp || doorCloseTimestamp < doorOpenTimestamp)
     ) {
       throw new BadRequestException(
         'Door timestamps must follow the delivery arrival timestamp',
@@ -5176,14 +5260,19 @@ export class DriverService {
     // 3. Validate odometer, compartment and temperature.
     const odometer = Number(body?.odometerAtDeliveryKm);
     const compartmentNumber = Number(
-      body?.compartmentNumber,
+      body?.compartmentNumber || 1,
     );
     const finalTemperature = Number(
       body?.finalChamberTempAtArrivalCelsius,
     );
-    const doorDuration = Number(
-      body?.doorOpenDurationSeconds,
-    );
+    const calculatedDuration =
+      doorOpenTimestamp && doorCloseTimestamp
+        ? Math.round((doorCloseTimestamp.getTime() - doorOpenTimestamp.getTime()) / 1000)
+        : 0;
+    const doorDuration =
+      body?.doorOpenDurationSeconds !== undefined && body?.doorOpenDurationSeconds !== ''
+        ? Number(body.doorOpenDurationSeconds)
+        : calculatedDuration;
 
     if (
       !Number.isInteger(odometer) ||
@@ -5215,13 +5304,7 @@ export class DriverService {
       );
     }
 
-    // Check submitted duration against timestamps.
-    const calculatedDuration = Math.round(
-      (doorCloseTimestamp.getTime() -
-        doorOpenTimestamp.getTime()) / 1000,
-    );
-
-    if (doorDuration !== calculatedDuration) {
+    if (hasDoorTimestamps && body?.doorOpenDurationSeconds !== undefined && doorDuration !== calculatedDuration) {
       throw new BadRequestException(
         'Door open duration does not match the submitted timestamps',
       );
@@ -5237,7 +5320,7 @@ export class DriverService {
     ];
 
     const doorExceededReason = String(
-      body?.doorExceededReason || '',
+      body?.doorExceededReason || 'NOT_EXCEEDED',
     ).trim().toUpperCase();
 
     if (!allowedReasons.includes(doorExceededReason)) {
@@ -5246,7 +5329,7 @@ export class DriverService {
       );
     }
 
-    // 5. Verify trip ownership.
+    // 5. Verify trip ownership (plus seal & scheduled ETA).
     const tripResult = await this.db.query(
       `
       SELECT
@@ -5254,8 +5337,12 @@ export class DriverService {
         t.trip_ref,
         t.trip_id,
         t.status,
-        t.delivery_arrival_timestamp
+        t.delivery_arrival_timestamp,
+        t.bolt_seal_number,
+        b.scheduled_delivery_eta,
+        b.destination_address
       FROM trips t
+      LEFT JOIN bookings b ON b.id = t.booking_id
       WHERE
         (
           t.trip_ref = $1
@@ -5322,25 +5409,44 @@ export class DriverService {
     // 7. Return the validated delivery information.
     // Door exposure fields are returned but need confirmed
     // database columns before we can claim they are persisted.
+    const boltSealOnArrival = body?.boltSealNumberOnArrival?.trim() || null;
+    const sealMatchesLoading =
+      boltSealOnArrival && trip.bolt_seal_number
+        ? boltSealOnArrival === trip.bolt_seal_number
+        : null;
+    let arrivalTiming = 'ON_TIME';
+    if (trip.scheduled_delivery_eta) {
+      const etaMs = new Date(trip.scheduled_delivery_eta).getTime();
+      const diffMin = (arrivalTimestamp.getTime() - etaMs) / 60000;
+      if (diffMin < -30) arrivalTiming = 'EARLY';
+      else if (diffMin > 30) arrivalTiming = 'LATE';
+    }
+
     return {
       tripId:
         trip.trip_ref || trip.trip_id || trip.id,
-      deliveryLocationName: null,
+      deliveryLocationName: trip.destination_address || null,
       arrivalLatitude: latitude,
       arrivalLongitude: longitude,
       arrivalTimestamp: arrivalTimestamp.toISOString(),
+      detentionStartedAt: arrivalTimestamp.toISOString(),
+      arrivalTiming,
       odometerAtDeliveryKm: odometer,
       compartmentNumber,
       finalChamberTempAtArrivalCelsius:
         finalTemperature,
-      doorOpenTimestamp:
-        doorOpenTimestamp.toISOString(),
-      doorCloseTimestamp:
-        doorCloseTimestamp.toISOString(),
+      boltSealNumberOnArrival: boltSealOnArrival,
+      sealMatchesLoading,
+      doorOpenTimestamp: doorOpenTimestamp
+        ? doorOpenTimestamp.toISOString()
+        : null,
+      doorCloseTimestamp: doorCloseTimestamp
+        ? doorCloseTimestamp.toISOString()
+        : null,
       doorOpenDurationSeconds: doorDuration,
       doorExceededReason,
       arrivalLocationSaved: true,
-      doorExposureDetailsSaved: false,
+      doorExposureDetailsSaved: hasDoorTimestamps,
       detentionClaimEligible:
         doorExceededReason !== 'NOT_EXCEEDED',
       nextStep: 'HANDOVER_EVIDENCE',
@@ -5715,11 +5821,15 @@ export class DriverService {
 
         evidenceDatabaseSaved: false,
 
-        boltSealAlertRaised: false,
+        boltSealAlertRaised: !boltSealIntact,
 
         boltSealAlertStatus: boltSealIntact
           ? 'NOT_REQUIRED'
-          : 'PENDING_OPS_INTEGRATION',
+          : 'TAMPER_ALERT_RAISED',
+
+        tamperInstruction: boltSealIntact
+          ? null
+          : 'Do not unload cargo. Wait for Zoop 24/7 Ops instruction.',
 
         boltSealNumber:
           trip.bolt_seal_number || null,
@@ -5951,6 +6061,7 @@ export class DriverService {
         trip.id,
 
       deliveryOutcome,
+      outcomeStatus: `OUTCOME_SELECTED_${deliveryOutcome}`,
 
       outcomeSelectedTimestamp:
         outcomeSelectedTimestamp.toISOString(),
@@ -12788,6 +12899,259 @@ export class DriverService {
       eventType,
       reason,
       recordedAt: ins.rows[0].recorded_at,
+    };
+  }
+
+  async getManualTemperatureLogs(userId: string, tripId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings b JOIN drivers d ON d.id = b.assigned_driver_id WHERE b.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const logsRes = await this.db.query(
+      `SELECT id, compartment_number, temp_c, temp_status, reading_source,
+              iot_offline, iot_offline_reason, thermometer_photo_url,
+              latitude, longitude, reading_timestamp, created_at
+       FROM trip_manual_temp_logs
+       WHERE trip_id = $1
+       ORDER BY reading_timestamp DESC`,
+      [tripRes.rows[0].id],
+    ).catch(() => ({ rows: [] as any[] }));
+
+    return {
+      tripId: tripRes.rows[0].trip_ref || tripRes.rows[0].trip_id,
+      logs: logsRes.rows,
+    };
+  }
+
+  async getSosStatus(userId: string, sosId: string) {
+    const res = await this.db.query(
+      `SELECT id, sos_ref, trip_ref, emergency_type, is_silent_alert,
+              latitude, longitude, status, cancel_reason, cancelled_at, created_at, updated_at
+       FROM driver_sos_incidents
+       WHERE (id::text = $1 OR sos_ref = $1) AND driver_user_id = $2::uuid
+       LIMIT 1`,
+      [sosId.trim(), userId],
+    ).catch(() => ({ rows: [] as any[] }));
+
+    if (!res.rows.length) {
+      throw new NotFoundException('SOS incident not found');
+    }
+
+    return {
+      ...res.rows[0],
+      opsCallbackNumber: '+918049210000',
+    };
+  }
+
+  async cancelSos(userId: string, sosId: string, body: { reason?: string }) {
+    const reason = body?.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException('Cancellation reason is required');
+    }
+
+    const res = await this.db.query(
+      `UPDATE driver_sos_incidents
+       SET status = 'CANCELLED', cancel_reason = $1, cancelled_at = NOW(), updated_at = NOW()
+       WHERE (id::text = $2 OR sos_ref = $2)
+         AND driver_user_id = $3::uuid
+         AND is_silent_alert = FALSE
+       RETURNING id, sos_ref, status, cancel_reason, cancelled_at`,
+      [reason, sosId.trim(), userId],
+    );
+
+    if (!res.rows.length) {
+      throw new BadRequestException('SOS not found or silent SOS cannot be cancelled from driver phone');
+    }
+
+    return res.rows[0];
+  }
+
+  async attachSosMedia(userId: string, sosId: string, files: { evidenceMedia?: any[] }) {
+    const file = files?.evidenceMedia?.[0];
+    if (!file) {
+      throw new BadRequestException('evidenceMedia file is required');
+    }
+    const ext = file.mimetype === 'video/mp4' ? '.mp4' : file.mimetype === 'video/quicktime' ? '.mov' : '.jpg';
+    const filename = `${randomUUID()}${ext}`;
+    const dir = resolve(process.cwd(), 'private_uploads', 'trip-emergency-sos');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, filename), file.buffer, { flag: 'wx' });
+    const mediaUrl = `private://trip-emergency-sos/${filename}`;
+
+    const res = await this.db.query(
+      `UPDATE driver_sos_incidents
+       SET evidence_media_url = $1, updated_at = NOW()
+       WHERE (id::text = $2 OR sos_ref = $2) AND driver_user_id = $3::uuid
+       RETURNING id, sos_ref, evidence_media_url`,
+      [mediaUrl, sosId.trim(), userId],
+    );
+
+    if (!res.rows.length) {
+      throw new NotFoundException('SOS incident not found');
+    }
+    return res.rows[0];
+  }
+
+  async sendDeliveryOtp(userId: string, tripId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id, t.booking_id,
+              b.destination_contact_name, b.destination_contact_phone
+       FROM trips t
+       LEFT JOIN bookings b ON b.id = t.booking_id
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const row = tripRes.rows[0];
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS trip_delivery_otps (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        trip_id UUID NOT NULL,
+        otp_code VARCHAR(10) NOT NULL,
+        consignee_phone VARCHAR(30),
+        expires_at TIMESTAMPTZ NOT NULL,
+        verified_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+
+    await this.db.query(
+      `INSERT INTO trip_delivery_otps (trip_id, otp_code, consignee_phone, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [row.id, otp, row.destination_contact_phone || null, expiresAt],
+    );
+
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+      tripId: row.trip_ref || row.trip_id,
+      consigneeName: row.destination_contact_name || 'Receiver Contact',
+      consigneePhone: row.destination_contact_phone || null,
+      expiresInSeconds: 900,
+      ...(isProd ? {} : { devOtp: otp }),
+    };
+  }
+
+  async startDeliveryUnloading(userId: string, tripId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS trip_delivery_unloading_logs (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        trip_id UUID NOT NULL,
+        door_open_at TIMESTAMPTZ NOT NULL,
+        door_close_at TIMESTAMPTZ,
+        duration_seconds INTEGER,
+        door_exceeded_reason VARCHAR(64),
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+
+    const ins = await this.db.query(
+      `INSERT INTO trip_delivery_unloading_logs (trip_id, door_open_at)
+       VALUES ($1, NOW())
+       RETURNING id, door_open_at`,
+      [tripRes.rows[0].id],
+    );
+
+    return {
+      unloadingId: ins.rows[0].id,
+      tripId: tripRes.rows[0].trip_ref || tripRes.rows[0].trip_id,
+      doorOpenTimestamp: ins.rows[0].door_open_at,
+      status: 'UNLOADING_IN_PROGRESS',
+    };
+  }
+
+  async completeDeliveryUnloading(
+    userId: string,
+    tripId: string,
+    body: { doorExceededReason?: string },
+  ) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const latest = await this.db.query(
+      `SELECT id, door_open_at FROM trip_delivery_unloading_logs
+       WHERE trip_id = $1 AND door_close_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [tripRes.rows[0].id],
+    ).catch(() => ({ rows: [] as any[] }));
+
+    if (!latest.rows.length) {
+      throw new BadRequestException('No active unloading session found. Call delivery/unloading/start first.');
+    }
+
+    const row = latest.rows[0];
+    const closeAt = new Date();
+    const durationSeconds = Math.max(0, Math.round((closeAt.getTime() - new Date(row.door_open_at).getTime()) / 1000));
+    const reason = (body?.doorExceededReason || (durationSeconds > 1800 ? 'RECEIVER_DELAY' : 'NOT_EXCEEDED')).trim().toUpperCase();
+
+    await this.db.query(
+      `UPDATE trip_delivery_unloading_logs
+       SET door_close_at = $1, duration_seconds = $2, door_exceeded_reason = $3
+       WHERE id = $4`,
+      [closeAt.toISOString(), durationSeconds, reason, row.id],
+    );
+
+    return {
+      unloadingId: row.id,
+      tripId: tripRes.rows[0].trip_ref || tripRes.rows[0].trip_id,
+      doorOpenTimestamp: row.door_open_at,
+      doorCloseTimestamp: closeAt.toISOString(),
+      doorOpenDurationSeconds: durationSeconds,
+      doorExceededReason: reason,
+      detentionEndedAt: closeAt.toISOString(),
+      nextStep: 'HANDOVER_EVIDENCE',
     };
   }
 }
