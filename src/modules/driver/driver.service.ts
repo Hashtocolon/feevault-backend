@@ -12264,7 +12264,9 @@ export class DriverService {
          b.destination_lng,
          b.total_distance_km,
          b.target_setpoint_c,
-         b.scheduled_pickup_at,
+         COALESCE(b.pickup_window_start, b.pickup_date::timestamp) AS scheduled_pickup_at,
+         b.pickup_window_start,
+         b.pickup_window_end,
          b.created_at,
          t.trip_ref,
          t.status AS trip_status
@@ -12319,7 +12321,9 @@ export class DriverService {
          b.total_distance_km,
          b.target_setpoint_c,
          b.vehicle_class,
-         b.scheduled_pickup_at,
+         COALESCE(b.pickup_window_start, b.pickup_date::timestamp) AS scheduled_pickup_at,
+         b.pickup_window_start,
+         b.pickup_window_end,
          b.created_at,
          GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '2 minutes') - NOW()))::int) AS expires_in_seconds
        FROM bookings b
