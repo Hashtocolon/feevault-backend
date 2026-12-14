@@ -1203,6 +1203,10 @@ export class DriverService {
       rcPhoto,
       insuranceDoc,
       ...(goodsInsuranceDoc ? [goodsInsuranceDoc] : []),
+      ...(fitnessDoc ? [fitnessDoc] : []),
+      ...(permitDoc ? [permitDoc] : []),
+      ...(emissionDoc ? [emissionDoc] : []),
+      ...(taxDoc ? [taxDoc] : []),
     ];
 
     if (!documents.every(isValidDocument)) {
@@ -1224,20 +1228,20 @@ export class DriverService {
       throw new NotFoundException('User account not found');
     }
 
-    const partnerRole = userResult.rows[0].partner_role;
+    const partnerRole = String(userResult.rows[0].partner_role || '').toUpperCase();
 
     if (
-      !['FLEET_OWNER', 'OWNER_CUM_DRIVER'].includes(partnerRole)
+      !['FLEET_OWNER', 'OWNER_CUM_DRIVER', 'AGGREGATOR'].includes(partnerRole)
     ) {
       throw new BadRequestException(
-        'Vehicle registration is available only for FLEET_OWNER and OWNER_CUM_DRIVER accounts',
+        'Vehicle registration is available only for FLEET_OWNER, OWNER_CUM_DRIVER, and AGGREGATOR accounts',
       );
     }
 
     // Find active fleet for a fleet owner
     let fleetId: string | null = null;
 
-    if (partnerRole === 'FLEET_OWNER') {
+    if (partnerRole === 'FLEET_OWNER' || partnerRole === 'AGGREGATOR') {
       const fleetResult = await this.db.query(
         `SELECT id
          FROM fleets
