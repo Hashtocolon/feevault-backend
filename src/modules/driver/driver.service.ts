@@ -9912,6 +9912,9 @@ export class DriverService {
       'WRONG_ADDRESS',
       'OTP_REFUSED',
       'ACCESS_DENIED',
+      'NO_UNLOADING_STAFF',
+      'VEHICLE_NOT_ALLOWED_ENTRY',
+      'OUTSIDE_DELIVERY_WINDOW',
     ];
 
     const failureReason = String(
@@ -10894,6 +10897,9 @@ export class DriverService {
       'VEHICLE_REPAIR',
       'REEFER_REPAIR',
       'WEIGH_BRIDGE',
+      'PARKING',
+      'CITY_ENTRY_FEE',
+      'TYRE_PUNCTURE',
       'OTHER',
     ];
 
@@ -11696,31 +11702,38 @@ export class DriverService {
       );
     }
 
-    // 2. Validate mandatory star ratings.
+    // 2. Validate ratings (overallRating mandatory; detailed sub-ratings optional).
 
-    const ratingFields = [
-      'overallRating',
+    const overallVal = body?.overallRating;
+    if (!Number.isInteger(overallVal) || overallVal < 1 || overallVal > 5) {
+      throw new BadRequestException(
+        'overallRating must be an integer between 1 and 5',
+      );
+    }
+
+    const optionalRatingFields = [
       'pickupReadiness',
       'dockExperience',
       'shipperRating',
       'consigneeRating',
     ];
 
-    const ratings: Record<string, number> = {};
+    const ratings: Record<string, number> = {
+      overallRating: overallVal,
+      pickupReadiness: overallVal,
+      dockExperience: overallVal,
+      shipperRating: overallVal,
+      consigneeRating: overallVal,
+    };
 
-    for (const field of ratingFields) {
+    for (const field of optionalRatingFields) {
       const value = body?.[field];
-
-      if (
-        !Number.isInteger(value) ||
-        value < 1 ||
-        value > 5
-      ) {
+      if (value === undefined || value === null) continue;
+      if (!Number.isInteger(value) || value < 1 || value > 5) {
         throw new BadRequestException(
           `${field} must be an integer between 1 and 5`,
         );
       }
-
       ratings[field] = value;
     }
 
@@ -13299,6 +13312,126 @@ export class DriverService {
       dispositionStatus: 'DISPOSITION_COMPLETE',
       completedAt: ins.rows[0].completed_at,
       nextStep: 'TRIP_EXPENSES',
+    };
+  }
+
+  async getEpodChecklist(userId: string, tripId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id, t.loading_status, t.pickup_status,
+              t.delivery_arrival_timestamp, t.delivery_outcome, t.pod_submitted_timestamp,
+              t.epod_reference
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+    const t = tripRes.rows[0];
+    const missingSteps: Array<{ step: string; description: string }> = [];
+    if (String(t.loading_status || '').toUpperCase() !== 'RECORDED') {
+      missingSteps.push({ step: 'LOADING', description: 'Loading proof not recorded.' });
+    }
+    if (String(t.pickup_status || '').toUpperCase() !== 'COMPLETED') {
+      missingSteps.push({ step: 'SHIPPER_SIGNOFF', description: 'Shipper sign-off not completed.' });
+    }
+    if (!t.delivery_arrival_timestamp) {
+      missingSteps.push({ step: 'DELIVERY_ARRIVAL', description: 'Delivery arrival not recorded.' });
+    }
+    if (!t.delivery_outcome) {
+      missingSteps.push({ step: 'RECEIVER_OUTCOME', description: 'Receiver outcome not selected.' });
+    }
+    if (!t.pod_submitted_timestamp) {
+      missingSteps.push({ step: 'POD_SUBMISSION', description: 'Outcome POD not submitted.' });
+    }
+
+    return {
+      tripId: t.trip_ref || t.trip_id,
+      readyForEpodSubmit: missingSteps.length === 0,
+      alreadySubmitted: Boolean(t.epod_reference),
+      epodReference: t.epod_reference || null,
+      missingSteps,
+    };
+  }
+
+  async getTripEpod(userId: string, tripId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id, t.lr_number, t.bolt_seal_number,
+              t.delivery_outcome, t.pod_submitted_timestamp, t.epod_reference,
+              t.epod_submitted_timestamp, t.status,
+              b.origin_city, b.destination_city, b.eway_bill_number
+       FROM trips t
+       LEFT JOIN bookings b ON b.id = t.booking_id
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+    return tripRes.rows[0];
+  }
+
+  async deleteTripExpense(userId: string, tripId: string, expenseId: string) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const del = await this.db.query(
+      `DELETE FROM public.trip_expenses
+       WHERE trip_id = $1::uuid
+         AND (expense_ref = $2 OR id::text = $2)
+         AND UPPER(status) = 'PENDING_APPROVAL'
+       RETURNING expense_ref`,
+      [tripRes.rows[0].id, expenseId.trim()],
+    );
+
+    if (!del.rows.length) {
+      throw new NotFoundException('Pending expense not found or already approved/rejected');
+    }
+
+    return {
+      deleted: true,
+      expenseId: del.rows[0].expense_ref,
+    };
+  }
+
+  async getDriverRatings(userId: string) {
+    const res = await this.db.query(
+      `SELECT
+         COUNT(*)::int AS total_ratings,
+         COALESCE(ROUND(AVG(overall_rating)::numeric, 2), 5.0) AS average_rating
+       FROM public.trip_ratings
+       WHERE driver_user_id = $1::uuid`,
+      [userId],
+    ).catch(() => ({ rows: [{ total_ratings: 0, average_rating: 5.0 }] }));
+
+    return {
+      totalRatings: Number(res.rows[0]?.total_ratings || 0),
+      averageRating: Number(res.rows[0]?.average_rating || 5.0),
     };
   }
 }

@@ -4,6 +4,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Body,
   UseGuards,
   HttpCode,
@@ -1660,6 +1661,28 @@ export class DriverController {
       data,
     };
   }
+  // GET /api/v1/driver/trips/:tripId/delivery/epod/checklist
+  @Get('trips/:tripId/delivery/epod/checklist')
+  @UseGuards(JwtAuthGuard)
+  async getEpodChecklist(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.getEpodChecklist(userId, tripId);
+    return { success: true, data };
+  }
+
+  // GET /api/v1/driver/trips/:tripId/epod
+  @Get('trips/:tripId/epod')
+  @UseGuards(JwtAuthGuard)
+  async getTripEpod(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.getTripEpod(userId, tripId);
+    return { success: true, data };
+  }
+
   // ============================================================
   // API 32.1 - SUBMIT FINAL DIGITAL e-POD
   // POST /api/v1/driver/trips/:tripId/delivery/epod/submit
@@ -1770,6 +1793,26 @@ export class DriverController {
       data,
     };
   }
+  // DELETE /api/v1/driver/trips/:tripId/expenses/:expenseId
+  @Delete('trips/:tripId/expenses/:expenseId')
+  @UseGuards(JwtAuthGuard)
+  async deleteTripExpense(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Param('expenseId') expenseId: string,
+  ) {
+    const data = await this.driverService.deleteTripExpense(userId, tripId, expenseId);
+    return { success: true, message: 'Expense deleted', data };
+  }
+
+  // GET /api/v1/driver/ratings
+  @Get('ratings')
+  @UseGuards(JwtAuthGuard)
+  async getDriverRatings(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getDriverRatings(userId);
+    return { success: true, data };
+  }
+
   // ============================================================
   // API 34.1 - SUBMIT TWO-WAY TRIP RATING
   // POST /api/v1/driver/trips/:tripId/rating
