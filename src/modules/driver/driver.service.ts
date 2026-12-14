@@ -11968,7 +11968,7 @@ export class DriverService {
   async getFleetLinkStatus(userId: string) {
     const res = await this.db.query(
       `SELECT fdl.id, fdl.fleet_id, fdl.link_status, fdl.invited_at, fdl.expires_at,
-              f.fleet_name, f.fleet_code, f.owner_mobile_number
+              f.fleet_name, f.fleet_code, f.mobile_number AS owner_mobile_number
        FROM fleet_driver_links fdl
        JOIN fleets f ON f.id = fdl.fleet_id
        WHERE fdl.driver_user_id = $1
