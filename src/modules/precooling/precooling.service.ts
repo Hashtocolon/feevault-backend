@@ -29,16 +29,32 @@ export class PrecoolingService {
       [tripId, driverUserId],
     );
 
-    if (!result.rows.length) {
-      throw new NotFoundException(
-        'Trip assignment not found for this driver',
+    if (result.rows.length > 0) {
+      if (result.rows[0].assignment_status !== 'ACCEPTED') {
+        throw new BadRequestException(
+          'Driver must confirm the assignment before proceeding',
+        );
+      }
+    } else {
+      const tripRes = await client.query(
+        `SELECT id, status
+         FROM trips
+         WHERE (trip_ref = $1 OR trip_id = $1)
+           AND driver_user_id = $2
+         FOR UPDATE`,
+        [tripId, driverUserId],
       );
-    }
-
-    if (result.rows[0].assignment_status !== 'ACCEPTED') {
-      throw new BadRequestException(
-        'Driver must confirm the assignment before proceeding',
-      );
+      if (!tripRes.rows.length) {
+        throw new NotFoundException(
+          'Trip assignment not found for this driver',
+        );
+      }
+      const tripStatus = String(tripRes.rows[0].status || '').toUpperCase();
+      if (['OFFERED', 'PENDING', 'AWAITING_DRIVER_CONFIRMATION'].includes(tripStatus)) {
+        throw new BadRequestException(
+          'Driver must confirm the assignment before proceeding',
+        );
+      }
     }
 
     const inspection = await client.query(

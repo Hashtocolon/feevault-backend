@@ -23,7 +23,7 @@ export class PickupArrivalService {
     try {
       await client.query('BEGIN');
 
-      // Verify that the logged-in driver owns this assignment.
+      // Verify that the logged-in driver owns this assignment (fleet OR direct trip).
       const assignment = await client.query(
         `SELECT
            a.id,
@@ -37,16 +37,32 @@ export class PickupArrivalService {
         [tripId, driverUserId],
       );
 
-      if (!assignment.rows.length) {
-        throw new NotFoundException(
-          'Trip assignment not found for this driver',
+      if (assignment.rows.length > 0) {
+        if (assignment.rows[0].assignment_status !== 'ACCEPTED') {
+          throw new BadRequestException(
+            'Driver must confirm the trip assignment first',
+          );
+        }
+      } else {
+        const tripRes = await client.query(
+          `SELECT id, status
+           FROM trips
+           WHERE (trip_ref = $1 OR trip_id = $1)
+             AND driver_user_id = $2
+           FOR UPDATE`,
+          [tripId, driverUserId],
         );
-      }
-
-      if (assignment.rows[0].assignment_status !== 'ACCEPTED') {
-        throw new BadRequestException(
-          'Driver must confirm the trip assignment first',
-        );
+        if (!tripRes.rows.length) {
+          throw new NotFoundException(
+            'Trip assignment not found for this driver',
+          );
+        }
+        const tripStatus = String(tripRes.rows[0].status || '').toUpperCase();
+        if (['OFFERED', 'PENDING', 'AWAITING_DRIVER_CONFIRMATION'].includes(tripStatus)) {
+          throw new BadRequestException(
+            'Driver must confirm the trip assignment first',
+          );
+        }
       }
 
       // Verify compartment layout has been confirmed.

@@ -22,8 +22,8 @@ export class PretripService {
     try {
       await client.query('BEGIN');
 
-      // Verify that this trip is assigned to the logged-in driver.
-      // Assumes driver_profiles.user_id links to users.id.
+      // Verify that this trip is assigned to the logged-in driver
+      // (via fleet_trip_assignments OR direct driver acceptance on trips).
       const assignmentResult = await client.query(
         `SELECT
            a.id,
@@ -38,18 +38,38 @@ export class PretripService {
         [tripId, driverUserId],
       );
 
-      if (!assignmentResult.rows.length) {
-        throw new NotFoundException(
-          'Trip assignment not found for this driver',
-        );
-      }
+      let assignedVehicleId: string | null = null;
 
-      if (
-        assignmentResult.rows[0].assignment_status !== 'ACCEPTED'
-      ) {
-        throw new BadRequestException(
-          'Driver must confirm the trip assignment before submitting the pre-trip checklist',
+      if (assignmentResult.rows.length > 0) {
+        if (assignmentResult.rows[0].assignment_status !== 'ACCEPTED') {
+          throw new BadRequestException(
+            'Driver must confirm the trip assignment before submitting the pre-trip checklist',
+          );
+        }
+        assignedVehicleId = assignmentResult.rows[0]?.vehicle_id || null;
+      } else {
+        const tripResult = await client.query(
+          `SELECT id, status, vehicle_id
+           FROM trips
+           WHERE (trip_ref = $1 OR trip_id = $1)
+             AND driver_user_id = $2
+           FOR UPDATE`,
+          [tripId, driverUserId],
         );
+
+        if (!tripResult.rows.length) {
+          throw new NotFoundException(
+            'Trip assignment not found for this driver',
+          );
+        }
+
+        const tripStatus = String(tripResult.rows[0].status || '').toUpperCase();
+        if (['OFFERED', 'PENDING', 'AWAITING_DRIVER_CONFIRMATION'].includes(tripStatus)) {
+          throw new BadRequestException(
+            'Driver must confirm the trip assignment before submitting the pre-trip checklist',
+          );
+        }
+        assignedVehicleId = tripResult.rows[0]?.vehicle_id || null;
       }
 
       // Check duplicate submission.
@@ -132,7 +152,6 @@ export class PretripService {
       }
 
       let washoutCleared = false;
-      const assignedVehicleId = assignmentResult.rows[0]?.vehicle_id;
       if (assignedVehicleId && checklist.compartmentSanitised) {
         const clr = await client.query(
           `UPDATE vehicles
