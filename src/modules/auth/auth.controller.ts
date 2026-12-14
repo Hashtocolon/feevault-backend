@@ -1,7 +1,22 @@
-import { Controller, Post, Body, Req, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Delete,
+  Body,
+  Req,
+  HttpCode,
+  HttpStatus,
+  UseGuards,
+} from '@nestjs/common';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
-import { SendOtpDto, VerifyOtpDto, RefreshTokenDto, LogoutDto } from './dto/auth.dto';
+import {
+  SendOtpDto,
+  VerifyOtpDto,
+  RefreshTokenDto,
+  LogoutDto,
+  RegisterDeviceDto,
+} from './dto/auth.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
@@ -30,6 +45,13 @@ export class AuthController {
       dto.role,
       dto.otpSessionId,
       dto.deviceId,
+      {
+        deviceType: dto.deviceType,
+        appVersion: dto.appVersion,
+        fcmToken: dto.fcmToken,
+        preferredLanguage: dto.preferredLanguage,
+        acceptedTerms: dto.acceptedTerms,
+      },
     );
     return {
       success: true,
@@ -66,10 +88,45 @@ export class AuthController {
   async logout(
     @Req() req: Request,
     @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
     @Body() dto: LogoutDto,
   ) {
     const authHeader = req.headers['authorization'] || '';
     const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
-    await this.authService.logout(accessToken, dto?.refreshToken, userId, dto?.deviceId);
+    await this.authService.logout(accessToken, dto?.refreshToken, userId, dto?.deviceId, role);
+  }
+
+  @Post('device/register')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async registerDevice(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Body() dto: RegisterDeviceDto,
+  ) {
+    const data = await this.authService.registerDevice(userId, role, dto);
+    return {
+      success: true,
+      message: 'Device and push token registered successfully',
+      data,
+    };
+  }
+
+  @Delete('account')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async deleteAccount(
+    @Req() req: Request,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+  ) {
+    const authHeader = req.headers['authorization'] || '';
+    const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+    const data = await this.authService.deleteAccount(userId, role, accessToken);
+    return {
+      success: true,
+      message: 'Account deactivated and scheduled for DPDP deletion.',
+      data,
+    };
   }
 }

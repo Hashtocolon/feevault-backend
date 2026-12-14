@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsString, Matches, IsOptional, ValidateIf } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  Matches,
+  IsOptional,
+  ValidateIf,
+  IsBoolean,
+} from 'class-validator';
 
 export class SendOtpDto {
   @IsNotEmpty()
@@ -48,6 +55,44 @@ export class VerifyOtpDto {
   @IsOptional()
   @IsString()
   role?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceType?: string;
+
+  @IsOptional()
+  @IsString()
+  appVersion?: string;
+
+  @IsOptional()
+  @IsString()
+  fcmToken?: string;
+
+  @IsOptional()
+  @IsString()
+  preferredLanguage?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  acceptedTerms?: boolean;
+}
+
+export class RegisterDeviceDto {
+  @IsNotEmpty()
+  @IsString()
+  deviceId: string;
+
+  @IsOptional()
+  @IsString()
+  deviceType?: string;
+
+  @IsOptional()
+  @IsString()
+  appVersion?: string;
+
+  @IsNotEmpty()
+  @IsString()
+  fcmToken: string;
 }
 
 export class RefreshTokenDto {
