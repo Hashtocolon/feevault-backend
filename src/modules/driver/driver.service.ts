@@ -1019,30 +1019,46 @@ export class DriverService {
       vehicleNumber: string;
       vehicleClass: string;
       payloadCapacityKg: string;
-      fitnessExpiryDate: string;
+      isNewVehicle?: string | boolean;
+      fitnessExpiryDate?: string;
       permitExpiryDate: string;
+      insuranceExpiryDate?: string;
+      emissionExpiryDate?: string;
+      taxExpiryDate?: string;
     },
     files: {
       rcPhoto?: any[];
       insuranceDoc?: any[];
       goodsInsuranceDoc?: any[];
+      fitnessDoc?: any[];
+      permitDoc?: any[];
+      emissionDoc?: any[];
+      taxDoc?: any[];
     },
   ) {
     const vehicleNumber = body?.vehicleNumber?.trim().toUpperCase();
     const vehicleClass = body?.vehicleClass?.trim().toUpperCase();
     const payloadCapacityKg = Number(body?.payloadCapacityKg);
-    const fitnessExpiryDate = body?.fitnessExpiryDate?.trim();
+    const isNewVehicle =
+      body?.isNewVehicle === true ||
+      String(body?.isNewVehicle || '').toLowerCase() === 'true';
+    const fitnessExpiryDate = body?.fitnessExpiryDate?.trim() || null;
     const permitExpiryDate = body?.permitExpiryDate?.trim();
+    const insuranceExpiryDate = body?.insuranceExpiryDate?.trim() || null;
+    const emissionExpiryDate = body?.emissionExpiryDate?.trim() || null;
+    const taxExpiryDate = body?.taxExpiryDate?.trim() || null;
 
     if (
       !vehicleNumber ||
       !vehicleClass ||
-      !fitnessExpiryDate ||
       !permitExpiryDate ||
-      !body.payloadCapacityKg
+      !body.payloadCapacityKg ||
+      (!isNewVehicle && !fitnessExpiryDate)
     ) {
       throw new BadRequestException(
-        'All required vehicle details must be provided',
+        isNewVehicle
+          ? 'Vehicle number, class, payload capacity, and permit expiry date are required'
+          : 'All required vehicle details (including fitness expiry date) must be provided',
       );
     }
 
@@ -1078,8 +1094,11 @@ export class DriverService {
     const today = new Date().toISOString().slice(0, 10);
 
     if (
-      !isValidDate(fitnessExpiryDate) ||
-      !isValidDate(permitExpiryDate)
+      (fitnessExpiryDate && !isValidDate(fitnessExpiryDate)) ||
+      !isValidDate(permitExpiryDate) ||
+      (insuranceExpiryDate && !isValidDate(insuranceExpiryDate)) ||
+      (emissionExpiryDate && !isValidDate(emissionExpiryDate)) ||
+      (taxExpiryDate && !isValidDate(taxExpiryDate))
     ) {
       throw new BadRequestException(
         'Expiry dates must use YYYY-MM-DD format',
@@ -1087,11 +1106,14 @@ export class DriverService {
     }
 
     if (
-      fitnessExpiryDate <= today ||
-      permitExpiryDate <= today
+      (fitnessExpiryDate && fitnessExpiryDate <= today) ||
+      permitExpiryDate <= today ||
+      (insuranceExpiryDate && insuranceExpiryDate <= today) ||
+      (emissionExpiryDate && emissionExpiryDate <= today) ||
+      (taxExpiryDate && taxExpiryDate <= today)
     ) {
       throw new BadRequestException(
-        'Fitness and permit expiry dates must be in the future',
+        'Vehicle compliance expiry dates must be in the future',
       );
     }
 
@@ -1126,8 +1148,12 @@ export class DriverService {
     const rcPhoto = files?.rcPhoto?.[0];
     const insuranceDoc = files?.insuranceDoc?.[0];
 
-    // Optional document
+    // Optional documents
     const goodsInsuranceDoc = files?.goodsInsuranceDoc?.[0];
+    const fitnessDoc = files?.fitnessDoc?.[0];
+    const permitDoc = files?.permitDoc?.[0];
+    const emissionDoc = files?.emissionDoc?.[0];
+    const taxDoc = files?.taxDoc?.[0];
 
     if (!rcPhoto || !insuranceDoc) {
       throw new BadRequestException(
@@ -1274,6 +1300,10 @@ export class DriverService {
       const goodsInsuranceDocUrl = goodsInsuranceDoc
         ? await saveDocument(goodsInsuranceDoc)
         : null;
+      const fitnessDocUrl = fitnessDoc ? await saveDocument(fitnessDoc) : null;
+      const permitDocUrl = permitDoc ? await saveDocument(permitDoc) : null;
+      const emissionDocUrl = emissionDoc ? await saveDocument(emissionDoc) : null;
+      const taxDocUrl = taxDoc ? await saveDocument(taxDoc) : null;
 
       const vehicleResult = await this.db.query(
         `INSERT INTO vehicles (
@@ -1288,6 +1318,14 @@ export class DriverService {
            goods_insurance_doc_url,
            fitness_expiry_date,
            permit_expiry_date,
+           is_new_vehicle,
+           fitness_doc_url,
+           permit_doc_url,
+           insurance_expiry_date,
+           emission_doc_url,
+           emission_expiry_date,
+           tax_doc_url,
+           tax_expiry_date,
            vehicle_status,
            kyc_status,
            is_active,
@@ -1296,6 +1334,7 @@ export class DriverService {
          VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, $17, $18, $19,
            'PENDING_VERIFICATION',
            'PENDING_VERIFICATION',
            FALSE,
@@ -1314,6 +1353,14 @@ export class DriverService {
           goodsInsuranceDocUrl,
           fitnessExpiryDate,
           permitExpiryDate,
+          isNewVehicle,
+          fitnessDocUrl,
+          permitDocUrl,
+          insuranceExpiryDate,
+          emissionDocUrl,
+          emissionExpiryDate,
+          taxDocUrl,
+          taxExpiryDate,
         ],
       );
 

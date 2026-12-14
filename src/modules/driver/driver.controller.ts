@@ -366,11 +366,15 @@ export class DriverController {
         { name: 'rcPhoto', maxCount: 1 },
         { name: 'insuranceDoc', maxCount: 1 },
         { name: 'goodsInsuranceDoc', maxCount: 1 },
+        { name: 'fitnessDoc', maxCount: 1 },
+        { name: 'permitDoc', maxCount: 1 },
+        { name: 'emissionDoc', maxCount: 1 },
+        { name: 'taxDoc', maxCount: 1 },
       ],
       {
         limits: {
           fileSize: 10 * 1024 * 1024,
-          files: 3,
+          files: 7,
         },
         fileFilter: (_req, file, callback) => {
           const allowedTypes = [
@@ -401,14 +405,22 @@ export class DriverController {
       vehicleNumber: string;
       vehicleClass: string;
       payloadCapacityKg: string;
-      fitnessExpiryDate: string;
+      isNewVehicle?: string | boolean;
+      fitnessExpiryDate?: string;
       permitExpiryDate: string;
+      insuranceExpiryDate?: string;
+      emissionExpiryDate?: string;
+      taxExpiryDate?: string;
     },
     @UploadedFiles()
     files: {
       rcPhoto?: any[];
       insuranceDoc?: any[];
       goodsInsuranceDoc?: any[];
+      fitnessDoc?: any[];
+      permitDoc?: any[];
+      emissionDoc?: any[];
+      taxDoc?: any[];
     },
   ) {
     const data = await this.driverService.registerVehicle(
