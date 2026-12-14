@@ -124,20 +124,89 @@ export class DriverService {
     return { signedUrl, expiresInSeconds: 900 };
   }
 
-  async getDashboard(userId: string) {
-    // Get driver and assigned vehicle
-    const driverResult = await this.db.query(
-      `SELECT
-          d.*,
-          v.registration_number,
-          v.vehicle_class
-       FROM drivers d
-       LEFT JOIN vehicles v
-         ON v.id = d.assigned_vehicle_id
-       WHERE d.user_id = $1
+  private async ensureDriverRow(
+    userId: string,
+    partnerRole?: string,
+  ): Promise<boolean> {
+    const userRes = await this.db.query(
+      `SELECT id, mobile_number, partner_role
+       FROM users
+       WHERE id = $1 AND role = 'driver'
        LIMIT 1`,
       [userId],
     );
+
+    const userRow = userRes.rows[0];
+    if (!userRow) {
+      return false;
+    }
+
+    const profileRes = await this.db.query(
+      `SELECT full_name, dl_number
+       FROM driver_profiles
+       WHERE user_id = $1
+       LIMIT 1`,
+      [userId],
+    );
+    const profile = profileRes.rows[0];
+
+    const resolvedRole = partnerRole || userRow.partner_role || 'DRIVER';
+    const fullName = profile?.full_name || 'Driver Partner';
+    const licenseNumber =
+      profile?.dl_number || `PENDING-${userId.slice(0, 12)}`;
+
+    await this.db.query(
+      `INSERT INTO drivers (
+         user_id,
+         full_name,
+         mobile_number,
+         license_number,
+         partner_role,
+         kyc_status,
+         is_active,
+         created_at,
+         updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 'pending', TRUE, NOW(), NOW())
+       ON CONFLICT (mobile_number) DO UPDATE
+       SET user_id = COALESCE(drivers.user_id, EXCLUDED.user_id),
+           partner_role = COALESCE(EXCLUDED.partner_role, drivers.partner_role),
+           updated_at = NOW()`,
+      [
+        userId,
+        fullName,
+        userRow.mobile_number,
+        licenseNumber,
+        resolvedRole,
+      ],
+    );
+
+    return true;
+  }
+
+  async getDashboard(userId: string) {
+    const fetchDriver = () =>
+      this.db.query(
+        `SELECT
+            d.*,
+            v.registration_number,
+            v.vehicle_class
+         FROM drivers d
+         LEFT JOIN vehicles v
+           ON v.id = d.assigned_vehicle_id
+         WHERE d.user_id = $1
+         LIMIT 1`,
+        [userId],
+      );
+
+    let driverResult = await fetchDriver();
+
+    if (!driverResult.rows[0]) {
+      const provisioned = await this.ensureDriverRow(userId);
+      if (provisioned) {
+        driverResult = await fetchDriver();
+      }
+    }
 
     const driver = driverResult.rows[0];
 
@@ -523,11 +592,7 @@ export class DriverService {
         [partnerRole, userId],
       );
     } else {
-      await this.db.query(
-        `INSERT INTO drivers (user_id, mobile_number, partner_role, kyc_status, is_active, created_at, updated_at)
-         VALUES ($1, $2, $3, 'pending', TRUE, NOW(), NOW())`,
-        [userId, mobileNumber, partnerRole],
-      ).catch(() => {});
+      await this.ensureDriverRow(userId, partnerRole);
     }
 
     return {
