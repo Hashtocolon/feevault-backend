@@ -522,7 +522,7 @@ export class AuthService implements OnModuleInit {
         `SELECT b.id
          FROM bookings b
          JOIN drivers d ON d.id = b.assigned_driver_id
-         WHERE d.user_id = $1 AND b.status IN ('in_transit', 'at_pickup', 'at_drop')
+         WHERE d.user_id = $1 AND b.status IN ('pre_cooling', 'at_pickup', 'loading', 'in_transit', 'at_checkpoint', 'at_delivery')
          LIMIT 1`,
         [userId],
       );
@@ -584,7 +584,7 @@ export class AuthService implements OnModuleInit {
         `SELECT b.id
          FROM bookings b
          JOIN drivers d ON d.id = b.assigned_driver_id
-         WHERE d.user_id = $1 AND b.status IN ('assigned', 'in_transit', 'at_pickup', 'at_drop')
+         WHERE d.user_id = $1 AND b.status IN ('assigned', 'pre_cooling', 'at_pickup', 'loading', 'in_transit', 'at_checkpoint', 'at_delivery')
          LIMIT 1`,
         [userId],
       );
