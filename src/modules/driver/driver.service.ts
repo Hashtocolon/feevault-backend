@@ -4848,36 +4848,17 @@ export class DriverService {
         ],
       );
 
-      await this.db.query(`
-        CREATE TABLE IF NOT EXISTS trip_manual_temp_logs (
-          id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-          trip_id UUID NOT NULL,
-          driver_user_id UUID NOT NULL,
-          compartment_number INTEGER NOT NULL,
-          temp_c NUMERIC(6,2) NOT NULL,
-          temp_status VARCHAR(32) NOT NULL,
-          reading_source VARCHAR(32) NOT NULL,
-          iot_offline BOOLEAN DEFAULT FALSE,
-          iot_offline_reason VARCHAR(64),
-          thermometer_photo_url TEXT,
-          latitude DOUBLE PRECISION,
-          longitude DOUBLE PRECISION,
-          reading_timestamp TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ DEFAULT NOW()
-        )
-      `);
-
       const readingSource = isIotOffline ? 'DRIVER_ENTERED' : 'MANUAL_NO_DEVICE';
       const logInsert = await this.db.query(
         `INSERT INTO trip_manual_temp_logs (
-           trip_id, driver_user_id, compartment_number, temp_c, temp_status,
-           reading_source, iot_offline, iot_offline_reason, thermometer_photo_url,
-           latitude, longitude, reading_timestamp
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           trip_id, compartment_number, manual_temp_c, status,
+           entry_source, is_iot_offline, iot_offline_reason_code, thermometer_photo_url,
+           is_temp_out_of_range, ops_alert_triggered,
+           current_latitude, current_longitude, reading_timestamp
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING id`,
         [
           trip.id,
-          userId,
           compartmentNumber,
           manualTempCelsius,
           tempStatus,
@@ -4885,6 +4866,8 @@ export class DriverService {
           isIotOffline,
           reasonCode,
           photoPath,
+          serverOutOfRange,
+          serverOutOfRange,
           latitude,
           longitude,
           readingTimestamp.toISOString(),
@@ -12920,9 +12903,17 @@ export class DriverService {
     }
 
     const logsRes = await this.db.query(
-      `SELECT id, compartment_number, temp_c, temp_status, reading_source,
-              iot_offline, iot_offline_reason, thermometer_photo_url,
-              latitude, longitude, reading_timestamp, created_at
+      `SELECT id, compartment_number,
+              manual_temp_c AS temp_c,
+              status AS temp_status,
+              entry_source AS reading_source,
+              is_iot_offline AS iot_offline,
+              iot_offline_reason_code AS iot_offline_reason,
+              thermometer_photo_url,
+              current_latitude AS latitude,
+              current_longitude AS longitude,
+              reading_timestamp,
+              created_at
        FROM trip_manual_temp_logs
        WHERE trip_id = $1
        ORDER BY reading_timestamp DESC`,
