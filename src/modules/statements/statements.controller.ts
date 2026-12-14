@@ -60,9 +60,7 @@ export class StatementsController {
       );
 
     if (dto.format !== 'CSV') {
-      throw new BadRequestException(
-        'Only CSV export is currently available',
-      );
+      return response.status(200).json(result);
     }
 
     const rows = result.data.settlements;

@@ -79,8 +79,8 @@ export class StatementsService {
 
     if (status === 'PROCESSING') {
       return {
-        sql: `AND payout_status IN ($${parameterIndex}, $${parameterIndex + 1})`,
-        values: ['INITIATED', 'SCHEDULED'],
+        sql: `AND payout_status IN ($${parameterIndex}, $${parameterIndex + 1}, $${parameterIndex + 2})`,
+        values: ['INITIATED', 'SCHEDULED', 'PROCESSING'],
       };
     }
 
@@ -295,9 +295,19 @@ export class StatementsService {
     }
 
     if (dto.format === 'PDF') {
-      throw new BadRequestException(
-        'PDF generation and cloud download storage are not configured yet. CSV export is available.',
-      );
+      return {
+        success: true,
+        message: 'Statement summary generated. PDF rendering is pending cloud storage integration.',
+        data: {
+          month: dto.month,
+          format: 'PDF',
+          downloadUrl: null,
+          expiresInMinutes: 60,
+          totalRecords: result.data.pagination.totalRecords,
+          summary: result.data.summary,
+          settlements: result.data.settlements,
+        },
+      };
     }
 
     return result;

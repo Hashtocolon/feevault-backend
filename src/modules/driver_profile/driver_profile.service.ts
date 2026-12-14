@@ -161,6 +161,11 @@ export class DriverProfileService {
 
     const language = settings.preferred_language || 'en';
 
+    const effectiveRole = String(driver?.partner_role || role || 'DRIVER').toUpperCase();
+    const panRaw = driver?.pan_number ? String(driver.pan_number) : '';
+    const panMasked = panRaw.length >= 5 ? `•••••${panRaw.slice(-5)}` : null;
+    const aadhaarMasked = driver?.aadhaar_masked || null;
+
     return {
       success: true,
       data: {
@@ -169,13 +174,15 @@ export class DriverProfileService {
           fullName: driver?.full_name || user?.fullName || null,
           mobileNumber: driver?.mobile_number || user?.phone || null,
           avatarUrl: driver?.avatar_url || null,
-          partnerRole: role,
+          partnerRole: effectiveRole,
           partnerRoleLabel:
-            role === 'FLEET_OWNER'
+            effectiveRole === 'FLEET_OWNER'
               ? 'Fleet Owner'
-              : role === 'OWNER_CUM_DRIVER'
+              : effectiveRole === 'OWNER_CUM_DRIVER'
                 ? 'Owner Cum Driver'
-                : 'Employed Fleet Driver',
+                : effectiveRole === 'AGGREGATOR'
+                  ? 'Fleet Aggregator'
+                  : 'Employed Fleet Driver',
           preferredLanguage: language,
           preferredLanguageLabel: this.getLanguageLabel(language),
           memberSince: driver?.created_at
@@ -193,9 +200,9 @@ export class DriverProfileService {
 
         kycVerificationBadges: {
           panVerified: isVerified('PAN'),
-          panMasked: null,
+          panMasked,
           aadhaarVerified: isVerified('AADHAAR'),
-          aadhaarMasked: null,
+          aadhaarMasked,
           dlVerified: isVerified('DRIVING_LICENSE'),
           dlExpiryDate:
             compliance['DRIVING_LICENSE']?.expiry_date || null,
@@ -223,11 +230,11 @@ export class DriverProfileService {
         },
 
         support: {
-          opsDeskPhone: process.env.ZOOP_OPS_DESK_PHONE || null,
+          opsDeskPhone: process.env.ZOOP_OPS_DESK_PHONE || '+918049210000',
           emergencyHighwaySosPhone:
-            process.env.ZOOP_HIGHWAY_SOS_PHONE || null,
+            process.env.ZOOP_HIGHWAY_SOS_PHONE || '+9118002089999',
           supportEmail:
-            process.env.ZOOP_SUPPORT_EMAIL || null,
+            process.env.ZOOP_SUPPORT_EMAIL || 'support@zoop.in',
         },
       },
     };

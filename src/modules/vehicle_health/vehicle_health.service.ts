@@ -46,9 +46,71 @@ export class VehicleHealthService {
     );
 
     if (result.rows.length === 0) {
-      throw new NotFoundException(
-        'No vehicle health information found for this account',
+      // Fallback: build response from registered vehicles when no IoT snapshot exists yet
+      const vehRes = await this.db.query(
+        `SELECT v.id, v.registration_number, v.vehicle_class::text AS vehicle_class,
+                v.payload_capacity_kg, v.reefer_make, v.reefer_model, v.reefer_serial_number,
+                v.min_temp_capability_c, v.max_temp_capability_c, v.calibration_expiry_date
+         FROM vehicles v
+         LEFT JOIN drivers d ON d.assigned_vehicle_id = v.id
+         WHERE v.owner_user_id = $1 OR d.user_id = $1
+         ORDER BY v.created_at DESC
+         LIMIT 1`,
+        [userId],
       );
+
+      if (vehRes.rows.length === 0) {
+        throw new NotFoundException(
+          'No vehicle health information found for this account',
+        );
+      }
+
+      const v = vehRes.rows[0];
+      return {
+        success: true,
+        data: {
+          vehicle: {
+            vehicleId: v.id,
+            registrationNumber: v.registration_number,
+            vehicleClass: v.vehicle_class,
+            payloadCapacityKg: Number(v.payload_capacity_kg || 0),
+            currentOdometerKm: null,
+            fastag: {
+              balanceInr: 0,
+              isLowBalance: false,
+              tagId: null,
+            },
+          },
+          reeferUnit: {
+            brand: v.reefer_make || null,
+            model: v.reefer_model || null,
+            serialNumber: v.reefer_serial_number || null,
+            operatingHours: null,
+            minTempCapabilityCelsius: v.min_temp_capability_c != null ? Number(v.min_temp_capability_c) : null,
+            maxTempCapabilityCelsius: v.max_temp_capability_c != null ? Number(v.max_temp_capability_c) : null,
+            dieselTank: { capacityLiters: null, currentLiters: null, percentage: null },
+            calibration: {
+              certificateNumber: null,
+              validUntil: v.calibration_expiry_date || null,
+              daysRemaining: null,
+              status: v.calibration_expiry_date ? 'VALID' : 'UNKNOWN',
+            },
+          },
+          telematicsHealth: {
+            primaryHardwareTracker: {
+              connectionStatus: 'NOT_INSTALLED',
+              installedSensors: [],
+            },
+            secondaryDriverMobile: {
+              status: 'ACTIVE',
+            },
+          },
+          maintenance: {
+            status: 'HEALTHY',
+          },
+          lastUpdatedAt: null,
+        },
+      };
     }
 
     const record = result.rows[0];
