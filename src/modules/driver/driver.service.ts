@@ -9,7 +9,7 @@ import {
 
 import { mkdir, writeFile, unlink } from 'fs/promises';
 import { join, resolve } from 'path';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 
 
 
@@ -21,6 +21,52 @@ import { SubmitBackgroundCheckDto } from './dto/submit-background-check.dto';
 @Injectable()
 export class DriverService {
   constructor(private readonly db: DatabaseService) {}
+
+  private async uploadKycFileToCloudinary(
+    file: { buffer?: Buffer; mimetype?: string; originalname?: string; filename?: string },
+    folder: string,
+    localFallbackPrefix?: string,
+  ): Promise<string | null> {
+    if (!file?.buffer || file.buffer.length === 0) {
+      return localFallbackPrefix && file?.filename
+        ? `${localFallbackPrefix}/${file.filename}`
+        : null;
+    }
+
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
+    const apiKey = process.env.CLOUDINARY_API_KEY || '';
+    const apiSecret = process.env.CLOUDINARY_API_SECRET || '';
+    if (!cloudName || !apiKey || !apiSecret) {
+      return null;
+    }
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const fullFolder = `zoopp/${folder}`;
+    const signature = createHash('sha1')
+      .update(`folder=${fullFolder}&timestamp=${timestamp}${apiSecret}`)
+      .digest('hex');
+
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || 'application/octet-stream' }),
+      file.originalname || `doc-${timestamp}`,
+    );
+    form.append('api_key', apiKey);
+    form.append('timestamp', String(timestamp));
+    form.append('folder', fullFolder);
+    form.append('signature', signature);
+
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    const json: any = await res.json();
+    if (!res.ok || !json?.secure_url) {
+      throw new BadRequestException(json?.error?.message || 'Cloudinary file upload failed.');
+    }
+    return String(json.secure_url);
+  }
 
   async getDashboard(userId: string) {
     // Get driver and assigned vehicle
@@ -361,13 +407,14 @@ export class DriverService {
       'DRIVER',
       'FLEET_OWNER',
       'OWNER_CUM_DRIVER',
+      'AGGREGATOR',
     ];
 
     const partnerRole = body?.partnerRole?.trim().toUpperCase();
 
     if (!allowedRoles.includes(partnerRole)) {
       throw new BadRequestException(
-        'Invalid partner role. Allowed roles: DRIVER, FLEET_OWNER, OWNER_CUM_DRIVER',
+        'Invalid partner role. Allowed roles: DRIVER, FLEET_OWNER, OWNER_CUM_DRIVER, AGGREGATOR',
       );
     }
 
@@ -383,13 +430,14 @@ export class DriverService {
            onboarding_step = $2,
            updated_at = NOW()
        WHERE id = $3
-       RETURNING id`,
+       RETURNING id, mobile_number`,
       [partnerRole, nextStep, userId],
     );
 
     if (userResult.rows.length === 0) {
       throw new NotFoundException('User account not found');
     }
+    const mobileNumber = userResult.rows[0].mobile_number;
 
     // Update existing driver profile, if present
     await this.db.query(
@@ -400,14 +448,26 @@ export class DriverService {
       [partnerRole, userId],
     );
 
-    // Update existing driver record, if present
-    await this.db.query(
-      `UPDATE drivers
-       SET partner_role = $1,
-           updated_at = NOW()
-       WHERE user_id = $2`,
-      [partnerRole, userId],
+    // Upsert driver record so driverId exists right after role selection
+    const existingDriver = await this.db.query(
+      `SELECT id FROM drivers WHERE user_id = $1 LIMIT 1`,
+      [userId],
     );
+    if (existingDriver.rows.length > 0) {
+      await this.db.query(
+        `UPDATE drivers
+         SET partner_role = $1,
+             updated_at = NOW()
+         WHERE user_id = $2`,
+        [partnerRole, userId],
+      );
+    } else {
+      await this.db.query(
+        `INSERT INTO drivers (user_id, mobile_number, partner_role, kyc_status, is_active, created_at, updated_at)
+         VALUES ($1, $2, $3, 'pending', TRUE, NOW(), NOW())`,
+        [userId, mobileNumber, partnerRole],
+      ).catch(() => {});
+    }
 
     return {
       userId,
@@ -791,6 +851,9 @@ export class DriverService {
       await mkdir(storageDirectory, { recursive: true });
 
       const savePrivateImage = async (file: any) => {
+        const cloudUrl = await this.uploadKycFileToCloudinary(file, 'driver-kyc');
+        if (cloudUrl) return cloudUrl;
+
         const extension =
           file.mimetype === 'image/jpeg'
             ? '.jpg'
@@ -1032,18 +1095,20 @@ export class DriverService {
       );
     }
 
-    // Provisional compatibility mapping.
-    // Fleet/database owner must confirm these mappings.
+    // Canonical vehicle class mapping aligned with Customer App pricing_vehicle_rates
     const classMapping: Record<string, string> = {
-      REEFER_14FT: 'tata_407_14ft',
-      REEFER_24FT: 'bharatbenz_24ft',
+      REEFER_MINI: 'vclass_tata_407',
+      REEFER_14FT: 'vclass_tata_407',
+      REEFER_17FT: 'vclass_eicher_17ft',
+      REEFER_20FT: 'vclass_20ft_sr',
+      REEFER_24FT: 'vclass_976a1dab',
     };
 
     const allowedDatabaseClasses = [
-      'tata_407_14ft',
-      'eicher_20ft',
-      'bharatbenz_24ft',
-      'multi_axle_32ft',
+      'vclass_tata_407',
+      'vclass_eicher_17ft',
+      'vclass_20ft_sr',
+      'vclass_976a1dab',
     ];
 
     const databaseVehicleClass =
@@ -1053,7 +1118,7 @@ export class DriverService {
       !allowedDatabaseClasses.includes(databaseVehicleClass)
     ) {
       throw new BadRequestException(
-        `Vehicle class ${vehicleClass} has no confirmed database mapping. Please confirm the mapping for this vehicle class.`,
+        `Unsupported vehicle class ${vehicleClass}. Allowed: REEFER_MINI, REEFER_14FT, REEFER_17FT, REEFER_20FT, REEFER_24FT.`,
       );
     }
 
@@ -1176,6 +1241,9 @@ export class DriverService {
     const savedFilePaths: string[] = [];
 
     const saveDocument = async (file: any) => {
+      const cloudUrl = await this.uploadKycFileToCloudinary(file, 'vehicle-kyc');
+      if (cloudUrl) return cloudUrl;
+
       const extension =
         file.mimetype === 'application/pdf'
           ? '.pdf'
@@ -1479,6 +1547,9 @@ export class DriverService {
     const savedFilePaths: string[] = [];
 
     const saveDocument = async (file: any) => {
+      const cloudUrl = await this.uploadKycFileToCloudinary(file, 'reefer-hygiene');
+      if (cloudUrl) return cloudUrl;
+
       const extension =
         file.mimetype === 'application/pdf'
           ? '.pdf'
@@ -11463,14 +11534,25 @@ export class DriverService {
       );
     }
 
+    // Validate IFSC & optional UPI format
+    const ifsc = String(dto.ifscCode || '').trim().toUpperCase();
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+      throw new BadRequestException('Invalid IFSC code format (e.g. HDFC0001234).');
+    }
+    if (dto.upiId && !/^[\w.\-]+@[\w.\-]+$/.test(String(dto.upiId).trim())) {
+      throw new BadRequestException('Invalid UPI ID format (e.g. name@okhdfcbank).');
+    }
+
     // Validate partner role
     const allowedRoles = [
       'DRIVER',
       'FLEET_OWNER',
       'OWNER_CUM_DRIVER',
+      'AGGREGATOR',
       'driver',
       'fleet_owner',
       'owner_cum_driver',
+      'aggregator',
     ];
 
     if (
@@ -11563,6 +11645,14 @@ export class DriverService {
       );
     }
 
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    if (issueDate > today) {
+      throw new BadRequestException('Certificate issue date cannot be in the future.');
+    }
+    if (expiryDate <= new Date()) {
+      throw new BadRequestException('Certificate expiry date must be in the future.');
+    }
     if (expiryDate <= issueDate) {
       throw new BadRequestException(
         'Certificate expiry date must be after issue date.',
@@ -11571,7 +11661,7 @@ export class DriverService {
 
     // Check authenticated user
     const userResult = await this.db.query(
-      `SELECT id, role
+      `SELECT id, role, partner_role
        FROM users
        WHERE id = $1
        LIMIT 1`,
@@ -11588,8 +11678,12 @@ export class DriverService {
     const allowedRoles = [
       'DRIVER',
       'OWNER_CUM_DRIVER',
+      'FLEET_OWNER',
+      'AGGREGATOR',
       'driver',
       'owner_cum_driver',
+      'fleet_owner',
+      'aggregator',
     ];
 
     if (
@@ -11600,9 +11694,13 @@ export class DriverService {
       );
     }
 
-    // Store document URL
+    // Upload document to Cloudinary (with local fallback if Cloudinary env not set)
     const documentUrl =
-      `/uploads/driver-background/${file.filename}`;
+      (await this.uploadKycFileToCloudinary(
+        file,
+        'driver-background',
+        '/uploads/driver-background',
+      )) || `/uploads/driver-background/${file.filename || 'document'}`;
 
     // Save verification details
     const result = await this.db.query(
@@ -11667,7 +11765,7 @@ export class DriverService {
 
   async getVerificationStatus(userId: string) {
     const userResult = await this.db.query(
-      `SELECT id, role
+      `SELECT id, role, partner_role
        FROM users
        WHERE id = $1
        LIMIT 1`,
@@ -11679,6 +11777,9 @@ export class DriverService {
         'Driver account not found.',
       );
     }
+
+    const partnerRole = String(userResult.rows[0].partner_role || '').toUpperCase();
+    const isEmployedDriver = partnerRole === 'DRIVER';
 
     const sections = [
       {
@@ -11694,13 +11795,15 @@ export class DriverService {
         fixScreen: 's-vehicle-kyc',
         resubmitEndpoint:
           '/api/v1/driver/kyc/vehicle',
+        notApplicable: isEmployedDriver,
       },
       {
         key: 'hygieneReefer',
         title: 'Hygiene & Reefer',
         fixScreen: 's-hygiene-reefer',
         resubmitEndpoint:
-          '/api/v1/driver/kyc/hygiene-reefer',
+          '/api/v1/driver/kyc/reefer-hygiene',
+        notApplicable: isEmployedDriver,
       },
       {
         key: 'bankPennyDrop',
@@ -11740,6 +11843,11 @@ export class DriverService {
     const rejectedSections: any[] = [];
 
     for (const section of sections) {
+      if ((section as any).notApplicable) {
+        checklist[section.key] = 'NOT_APPLICABLE';
+        continue;
+      }
+
       const review: any = reviewMap.get(section.key);
 
       const status =
@@ -11770,6 +11878,7 @@ export class DriverService {
 
     const allVerified = sections.every(
       (section) =>
+        (section as any).notApplicable ||
         checklist[section.key] === 'VERIFIED',
     );
 
@@ -11800,8 +11909,136 @@ export class DriverService {
         checklist,
         rejectedSections,
         adminMessage,
-        supportPhone: '+918073344151',
+        supportPhone: process.env.SUPPORT_PHONE || '+918049210000',
       },
+    };
+  }
+
+  async getFleetLinkStatus(userId: string) {
+    const res = await this.db.query(
+      `SELECT fdl.id, fdl.fleet_id, fdl.link_status, fdl.invited_at, fdl.expires_at,
+              f.fleet_name, f.fleet_code, f.owner_mobile_number
+       FROM fleet_driver_links fdl
+       JOIN fleets f ON f.id = fdl.fleet_id
+       WHERE fdl.driver_user_id = $1
+       ORDER BY fdl.invited_at DESC
+       LIMIT 1`,
+      [userId],
+    );
+    if (!res.rows.length) {
+      return {
+        linked: false,
+        linkStatus: 'NOT_LINKED',
+        fleetId: null,
+        fleetName: null,
+        fleetCode: null,
+      };
+    }
+    const row = res.rows[0];
+    return {
+      linked: String(row.link_status || '').toUpperCase() === 'APPROVED',
+      requestId: row.id,
+      fleetId: row.fleet_id,
+      fleetName: row.fleet_name,
+      fleetCode: row.fleet_code,
+      ownerMobileNumber: row.owner_mobile_number,
+      linkStatus: row.link_status,
+      requestedAt: row.invited_at,
+    };
+  }
+
+  async getFleetRequests(ownerUserId: string) {
+    const res = await this.db.query(
+      `SELECT fdl.id AS request_id, fdl.driver_user_id, fdl.link_status, fdl.invited_at,
+              f.id AS fleet_id, f.fleet_name, f.fleet_code,
+              u.mobile_number AS driver_mobile, d.full_name AS driver_name, d.kyc_status
+       FROM fleet_driver_links fdl
+       JOIN fleets f ON f.id = fdl.fleet_id
+       JOIN users u ON u.id = fdl.driver_user_id
+       LEFT JOIN drivers d ON d.user_id = fdl.driver_user_id
+       WHERE f.owner_user_id = $1
+       ORDER BY fdl.invited_at DESC`,
+      [ownerUserId],
+    );
+    return { requests: res.rows };
+  }
+
+  async decideFleetRequest(
+    ownerUserId: string,
+    requestId: string,
+    decision: string,
+    reason?: string,
+  ) {
+    const cleanDecision = String(decision || '').trim().toUpperCase();
+    if (!['APPROVE', 'APPROVED', 'REJECT', 'REJECTED'].includes(cleanDecision)) {
+      throw new BadRequestException('Decision must be APPROVE or REJECT.');
+    }
+    const nextStatus = cleanDecision.startsWith('APPROVE') ? 'APPROVED' : 'REJECTED';
+
+    const linkRes = await this.db.query(
+      `SELECT fdl.id, fdl.fleet_id, fdl.driver_user_id
+       FROM fleet_driver_links fdl
+       JOIN fleets f ON f.id = fdl.fleet_id
+       WHERE fdl.id = $1 AND f.owner_user_id = $2
+       LIMIT 1`,
+      [requestId, ownerUserId],
+    );
+    if (!linkRes.rows.length) {
+      throw new NotFoundException('Fleet link request not found.');
+    }
+    const link = linkRes.rows[0];
+
+    await this.db.query(
+      `UPDATE fleet_driver_links SET link_status = $1 WHERE id = $2`,
+      [nextStatus, link.id],
+    );
+    await this.db.query(
+      `UPDATE driver_profiles SET fleet_link_status = $1, fleet_id = $2, updated_at = NOW() WHERE user_id = $3`,
+      [nextStatus, nextStatus === 'APPROVED' ? link.fleet_id : null, link.driver_user_id],
+    ).catch(() => {});
+    if (nextStatus === 'APPROVED') {
+      await this.db.query(
+        `UPDATE drivers SET fleet_id = $1, updated_at = NOW() WHERE user_id = $2`,
+        [link.fleet_id, link.driver_user_id],
+      ).catch(() => {});
+    }
+
+    return {
+      requestId: link.id,
+      fleetId: link.fleet_id,
+      driverUserId: link.driver_user_id,
+      linkStatus: nextStatus,
+      reason: reason || null,
+    };
+  }
+
+  async getOnboardingResume(userId: string) {
+    const uRes = await this.db.query(
+      `SELECT id, mobile_number, partner_role, onboarding_step, preferred_language, terms_accepted_at
+       FROM users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    if (!uRes.rows.length) throw new NotFoundException('User account not found.');
+    const user = uRes.rows[0];
+
+    const [dRes, bRes, bgRes, fRes] = await Promise.all([
+      this.db.query(`SELECT id, full_name, kyc_status, assigned_vehicle_id, partner_status FROM drivers WHERE user_id = $1 LIMIT 1`, [userId]),
+      this.db.query(`SELECT id, account_holder_name, ifsc_code, upi_id, verification_status FROM driver_bank_accounts WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [userId]).catch(() => ({ rows: [] })),
+      this.db.query(`SELECT id, verification_method, certificate_number, verification_status FROM driver_background_verifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [userId]).catch(() => ({ rows: [] })),
+      this.getFleetLinkStatus(userId).catch(() => null),
+    ]);
+
+    return {
+      userId: user.id,
+      mobileNumber: user.mobile_number,
+      partnerRole: user.partner_role || null,
+      onboardingStep: user.onboarding_step || 'ROLE_SELECTION',
+      preferredLanguage: user.preferred_language || 'en',
+      termsAccepted: Boolean(user.terms_accepted_at),
+      driver: dRes.rows[0] || null,
+      fleetLink: fRes,
+      bankAccount: bRes.rows[0] || null,
+      backgroundCheck: bgRes.rows[0] || null,
     };
   }
 }

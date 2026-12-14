@@ -131,18 +131,6 @@ export class DriverController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(
     FileInterceptor('documentFile', {
-      storage: diskStorage({
-        destination: backgroundUploadDir,
-
-        filename: (req, file, callback) => {
-          const uniqueName =
-            `${Date.now()}-${Math.round(Math.random() * 1e9)}` +
-            extname(file.originalname).toLowerCase();
-
-          callback(null, uniqueName);
-        },
-      }),
-
       limits: {
         fileSize: 10 * 1024 * 1024,
       },
@@ -189,6 +177,60 @@ export class DriverController {
   // API 8.1: APPLICATION VERIFICATION STATUS
   // GET /api/v1/driver/profile/verification-status
   // =====================================================
+
+  @Get('onboarding')
+  @UseGuards(JwtAuthGuard)
+  async getOnboardingResume(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getOnboardingResume(userId);
+    return {
+      success: true,
+      message: 'Onboarding state retrieved successfully',
+      data,
+    };
+  }
+
+  @Get('fleet/link-status')
+  @UseGuards(JwtAuthGuard)
+  async getFleetLinkStatus(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getFleetLinkStatus(userId);
+    return {
+      success: true,
+      message: 'Fleet link status retrieved successfully',
+      data,
+    };
+  }
+
+  @Get('fleet/requests')
+  @UseGuards(JwtAuthGuard)
+  async getFleetRequests(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getFleetRequests(userId);
+    return {
+      success: true,
+      message: 'Fleet link requests retrieved successfully',
+      data,
+    };
+  }
+
+  @Post('fleet/requests/:requestId/decision')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async decideFleetRequest(
+    @CurrentUser('userId') userId: string,
+    @Param('requestId') requestId: string,
+    @Body() body: { decision: string; reason?: string },
+  ) {
+    const data = await this.driverService.decideFleetRequest(
+      userId,
+      requestId,
+      body?.decision,
+      body?.reason,
+    );
+    return {
+      success: true,
+      message: 'Fleet link request updated successfully',
+      data,
+    };
+  }
 
   @Get('profile/verification-status')
   @UseGuards(JwtAuthGuard)
