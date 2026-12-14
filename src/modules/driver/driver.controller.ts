@@ -1456,6 +1456,33 @@ export class DriverController {
   }
 
 
+  // API 30.3 - Complete Ops Disposition (Cold Store / Return to Origin)
+  @Post('trips/:tripId/delivery/disposition/complete')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async completeOpsDisposition(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Body()
+    body: {
+      handoverTempCelsius?: number | string;
+      sealNumber?: string;
+      receivedByName?: string;
+      completionNotes?: string;
+    },
+  ) {
+    const data = await this.driverService.completeDisposition(
+      userId,
+      tripId,
+      body || {},
+    );
+    return {
+      success: true,
+      message: 'Disposition completed. Proceeding to trip expenses.',
+      data,
+    };
+  }
+
   // ============================================================
   // API 26.1 + 27.1 + 28.1 + 29.1 + 31.1
   // Submit Delivery Proof of Delivery
@@ -1544,6 +1571,15 @@ export class DriverController {
     )
       .trim()
       .toUpperCase();
+
+    if (outcome) {
+      await this.driverService.precheckPodSubmission(
+        userId,
+        tripId,
+        outcome,
+        body,
+      );
+    }
 
     let data: any;
     let message: string;

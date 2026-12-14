@@ -6127,15 +6127,22 @@ export class DriverService {
       );
     }
 
-    // 3. Receiver must sign using OTP or signature photo.
+    // 3. Receiver must sign using OTP, signature photo, or refused-to-sign fallback.
     const otpProvided = Boolean(receiverOtp);
     const signatureProvided = Boolean(
       receiverSignaturePhoto,
     );
+    const receiverRefusedToSign =
+      String(body?.receiverRefusedToSign).trim().toLowerCase() === 'true';
 
-    if (otpProvided === signatureProvided) {
+    if (!receiverRefusedToSign && otpProvided === signatureProvided) {
       throw new BadRequestException(
-        'Provide either receiverOtp or receiverSignaturePhoto',
+        'Provide either receiverOtp, receiverSignaturePhoto, or receiverRefusedToSign=true',
+      );
+    }
+    if (receiverRefusedToSign && !String(body?.witnessName || '').trim()) {
+      throw new BadRequestException(
+        'witnessName is required when receiverRefusedToSign is true',
       );
     }
 
@@ -6812,15 +6819,17 @@ export class DriverService {
     ).trim().toUpperCase();
 
     const allowedUnits = [
-      'CARTONS',
+      'BOXES',
       'PALLETS',
+      'CARTONS',
+      'KG',
       'BAGS',
       'PIECES',
     ];
 
     if (!allowedUnits.includes(quantityUnit)) {
       throw new BadRequestException(
-        'quantityUnit must be CARTONS, PALLETS, BAGS or PIECES',
+        'quantityUnit must be BOXES, PALLETS, CARTONS, KG, BAGS or PIECES',
       );
     }
 
@@ -8620,9 +8629,12 @@ export class DriverService {
       );
     }
 
-    if (!receiverRefusalLetterPhoto) {
+    const refusalLetterNotProvided =
+      String(body?.receiverRefusalLetterNotProvided).trim().toLowerCase() === 'true';
+
+    if (!receiverRefusalLetterPhoto && !refusalLetterNotProvided) {
       throw new BadRequestException(
-        'receiverRefusalLetterPhoto is mandatory',
+        'receiverRefusalLetterPhoto is mandatory (or pass receiverRefusalLetterNotProvided=true)',
       );
     }
 
@@ -8683,7 +8695,7 @@ export class DriverService {
     if (
       !rejectionPhotos.every(isValidImage) ||
       !podPhotos.every(isValidImage) ||
-      !isValidImage(receiverRefusalLetterPhoto)
+      (receiverRefusalLetterPhoto && !isValidImage(receiverRefusalLetterPhoto))
     ) {
       throw new BadRequestException(
         'All mandatory rejection and POD files must be valid JPG or PNG images',
@@ -9066,8 +9078,9 @@ export class DriverService {
         );
       }
 
-      const receiverRefusalLetterPhotoUrl =
-        await saveImage(receiverRefusalLetterPhoto);
+      const receiverRefusalLetterPhotoUrl = receiverRefusalLetterPhoto
+        ? await saveImage(receiverRefusalLetterPhoto)
+        : null;
 
       let receiverStampPhotoUrl: string | null =
         null;
@@ -9421,9 +9434,13 @@ export class DriverService {
     );
 
     if (!ticketResult.rows.length) {
-      throw new NotFoundException(
-        'No open Ops disposition ticket found for this trip',
-      );
+      return {
+        tripId: trip.trip_ref || trip.trip_id || trip.id,
+        status: 'PENDING_OPS',
+        message: 'Ops is deciding, keep reefer on.',
+        reeferMustStayOn: true,
+        supportPhone: '+918049210000',
+      };
     }
 
     const ticket = ticketResult.rows[0];
@@ -9441,9 +9458,14 @@ export class DriverService {
       .toUpperCase();
 
     if (!allowedInstructions.includes(instruction)) {
-      throw new ConflictException(
-        'Ops disposition instruction has not yet been assigned to this ticket',
-      );
+      return {
+        tripId: trip.trip_ref || trip.trip_id || trip.id,
+        opsDispositionTicketId: ticket.ticket_ref,
+        status: 'PENDING_OPS',
+        message: 'Ops is deciding, keep reefer on.',
+        reeferMustStayOn: true,
+        supportPhone: '+918049210000',
+      };
     }
 
     const opsAgentName = String(
@@ -13143,6 +13165,140 @@ export class DriverService {
       doorExceededReason: reason,
       detentionEndedAt: closeAt.toISOString(),
       nextStep: 'HANDOVER_EVIDENCE',
+    };
+  }
+
+  async precheckPodSubmission(
+    userId: string,
+    tripId: string,
+    outcome: string,
+    body: any,
+  ) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.delivery_outcome, t.receiver_otp_verified
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+
+    if (!tripRes.rows.length) return;
+    const trip = tripRes.rows[0];
+
+    if (
+      trip.delivery_outcome &&
+      String(trip.delivery_outcome).toUpperCase() !== outcome
+    ) {
+      throw new ConflictException(
+        `Outcome mismatch: Module 25 saved "${trip.delivery_outcome}", but POD submitted "${outcome}". Update outcome first via PATCH /delivery/outcome.`,
+      );
+    }
+
+    const receiverOtp = String(body?.receiverOtp || '').trim();
+    if (receiverOtp && trip.receiver_otp_verified !== true) {
+      const otpRow = await this.db.query(
+        `SELECT id FROM trip_delivery_otps
+         WHERE trip_id = $1
+           AND otp_code = $2
+           AND verified_at IS NULL
+           AND expires_at > NOW()
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [trip.id, receiverOtp],
+      ).catch(() => ({ rows: [] as any[] }));
+
+      if (!otpRow.rows.length) {
+        throw new BadRequestException(
+          'Invalid or expired receiver OTP. Request a new OTP via /delivery/send-otp or use signature/refused-to-sign fallback.',
+        );
+      }
+
+      await this.db.query(
+        `UPDATE trip_delivery_otps SET verified_at = NOW() WHERE id = $1`,
+        [otpRow.rows[0].id],
+      ).catch(() => {});
+
+      await this.db.query(
+        `UPDATE trips SET receiver_otp_verified = TRUE, updated_at = NOW() WHERE id = $1`,
+        [trip.id],
+      ).catch(() => {});
+    }
+  }
+
+  async completeDisposition(
+    userId: string,
+    tripId: string,
+    body: {
+      handoverTempCelsius?: number | string;
+      sealNumber?: string;
+      receivedByName?: string;
+      completionNotes?: string;
+    },
+  ) {
+    const tripRes = await this.db.query(
+      `SELECT t.id, t.trip_ref, t.trip_id, t.booking_id
+       FROM trips t
+       WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
+         AND (
+           t.driver_user_id = $2::uuid
+           OR EXISTS (SELECT 1 FROM drivers d WHERE d.id = t.fleet_assigned_driver_id AND d.user_id = $2::uuid)
+           OR EXISTS (SELECT 1 FROM bookings bk JOIN drivers d ON d.id = bk.assigned_driver_id WHERE bk.id = t.booking_id AND d.user_id = $2::uuid)
+         )
+       LIMIT 1`,
+      [tripId.trim(), userId],
+    );
+    if (!tripRes.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+
+    const trip = tripRes.rows[0];
+    const completedAt = new Date().toISOString();
+
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS trip_disposition_completions (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        trip_id UUID NOT NULL,
+        driver_user_id UUID NOT NULL,
+        handover_temp_c NUMERIC(6,2),
+        seal_number VARCHAR(64),
+        received_by_name VARCHAR(120),
+        completion_notes TEXT,
+        completed_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+
+    const temp = body?.handoverTempCelsius !== undefined ? Number(body.handoverTempCelsius) : null;
+    const ins = await this.db.query(
+      `INSERT INTO trip_disposition_completions (trip_id, driver_user_id, handover_temp_c, seal_number, received_by_name, completion_notes, completed_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id, completed_at`,
+      [
+        trip.id,
+        userId,
+        Number.isFinite(temp as number) ? temp : null,
+        body?.sealNumber?.trim() || null,
+        body?.receivedByName?.trim() || null,
+        body?.completionNotes?.trim() || null,
+        completedAt,
+      ],
+    );
+
+    await this.db.query(
+      `UPDATE trips SET status = 'DISPOSITION_COMPLETE', updated_at = NOW() WHERE id = $1`,
+      [trip.id],
+    ).catch(() => {});
+
+    return {
+      completionId: ins.rows[0].id,
+      tripId: trip.trip_ref || trip.trip_id || trip.id,
+      dispositionStatus: 'DISPOSITION_COMPLETE',
+      completedAt: ins.rows[0].completed_at,
+      nextStep: 'TRIP_EXPENSES',
     };
   }
 }
