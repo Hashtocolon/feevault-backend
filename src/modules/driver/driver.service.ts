@@ -1906,7 +1906,34 @@ export class DriverService {
       );
     }
 
-    // Accept only an existing, eligible offer linked to this driver.
+    // Ensure a trips row exists if this tripId refers to an open searching booking
+    const normalizedTripId = tripId.trim();
+    const existingTripCheck = await this.db.query(
+      `SELECT id FROM trips WHERE trip_ref = $1 OR trip_id = $1 LIMIT 1`,
+      [normalizedTripId],
+    );
+    if (existingTripCheck.rows.length === 0) {
+      const openBookingRes = await this.db.query(
+        `SELECT id, booking_ref
+         FROM bookings
+         WHERE (booking_ref = $1 OR id::text = $1)
+           AND status IN ('searching', 'escalated_to_ops')
+           AND assigned_driver_id IS NULL
+         LIMIT 1`,
+        [normalizedTripId],
+      );
+      if (openBookingRes.rows.length > 0) {
+        const bk = openBookingRes.rows[0];
+        await this.db.query(
+          `INSERT INTO trips (trip_ref, trip_id, booking_id, status, created_at, updated_at)
+           VALUES ($1, $1, $2, 'OFFERED', NOW(), NOW())
+           ON CONFLICT DO NOTHING`,
+          [bk.booking_ref, bk.id],
+        );
+      }
+    }
+
+    // Accept only an existing, eligible offer linked to this driver or open broadcast offer.
     const result = await this.db.query(
       `UPDATE trips t
        SET
@@ -1982,9 +2009,20 @@ export class DriverService {
              WHERE fta.trip_id IN (t.trip_ref, t.trip_id)
                AND fta.driver_id = d.id
            )
+
+           OR (
+             t.driver_user_id IS NULL
+             AND EXISTS (
+               SELECT 1
+               FROM bookings b
+               WHERE b.id = t.booking_id
+                 AND b.status IN ('searching', 'escalated_to_ops')
+                 AND b.assigned_driver_id IS NULL
+             )
+           )
          )
        RETURNING t.trip_ref, t.trip_id, t.status, t.booking_id, t.vehicle_id, d.id AS driver_id`,
-      [tripId.trim(), userId, latitude, longitude],
+      [normalizedTripId, userId, latitude, longitude],
     );
 
     if (result.rows.length === 0) {
