@@ -140,7 +140,7 @@ export class DriverComplianceService {
         id,
         document_code,
         document_name,
-        vehicle_number,
+        vehicle_id,
         certificate_number,
         expiry_date,
         is_mandatory,
@@ -219,9 +219,17 @@ export class DriverComplianceService {
         doc.status === 'NOT_SUBMITTED',
     );
 
-    const vehicleNumber =
-      rows.find((row) => row.vehicle_number)
-        ?.vehicle_number || null;
+    const vehRes = await this.db.query(
+      `SELECT v.registration_number
+       FROM vehicles v
+       LEFT JOIN drivers d ON d.assigned_vehicle_id = v.id
+       WHERE v.owner_user_id = $1 OR d.user_id = $1
+       ORDER BY v.created_at DESC
+       LIMIT 1`,
+      [scope.userId],
+    ).catch(() => ({ rows: [] as any[] }));
+
+    const vehicleNumber = vehRes.rows[0]?.registration_number || null;
 
     return {
       success: true,
