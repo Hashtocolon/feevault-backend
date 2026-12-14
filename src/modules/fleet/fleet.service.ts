@@ -22,26 +22,33 @@ export class FleetService {
   // COMMON: GET FLEET OWNER ID
   // --------------------------------------------------
 
-  private getFleetOwnerId(user: any): string {
+  private async getFleetOwnerId(user: any): Promise<string> {
     if (!user) {
       throw new UnauthorizedException('Login required');
     }
 
-    const role = String(
-      user.role || user.userRole || user.accountType || '',
-    ).toUpperCase();
-
-    if (!['FLEET_OWNER', 'OWNER_CUM_DRIVER'].includes(role)) {
-      throw new ForbiddenException(
-        'Only fleet owners can perform this action',
-      );
-    }
-
     const ownerId = user.id || user.userId || user.sub;
-
     if (!ownerId) {
       throw new UnauthorizedException(
         'Fleet owner ID not found in access token',
+      );
+    }
+
+    let role = String(
+      user.partnerRole || user.role || user.userRole || user.accountType || '',
+    ).toUpperCase();
+
+    if (!['FLEET_OWNER', 'OWNER_CUM_DRIVER', 'AGGREGATOR'].includes(role)) {
+      const userRes = await this.db.query(
+        `SELECT partner_role FROM users WHERE id = $1 LIMIT 1`,
+        [String(ownerId)],
+      );
+      role = String(userRes.rows[0]?.partner_role || '').toUpperCase();
+    }
+
+    if (!['FLEET_OWNER', 'OWNER_CUM_DRIVER', 'AGGREGATOR'].includes(role)) {
+      throw new ForbiddenException(
+        'Only fleet owners can perform this action',
       );
     }
 
@@ -70,7 +77,7 @@ export class FleetService {
   // --------------------------------------------------
 
   async getFleetOverview(user: any) {
-    const ownerId = this.getFleetOwnerId(user);
+    const ownerId = await this.getFleetOwnerId(user);
 
     const fleetResult = await this.db.query(
       `SELECT
@@ -82,11 +89,10 @@ export class FleetService {
       [ownerId],
     );
 
-    if (!fleetResult.rows.length) {
-      throw new NotFoundException('Fleet profile not found');
-    }
-
-    const fleet = fleetResult.rows[0];
+    const fleet = fleetResult.rows[0] || {
+      fleet_name: 'My Cold Fleet',
+      fleet_code: `FLT-${ownerId.slice(0, 6).toUpperCase()}`,
+    };
 
     // Get all vehicles belonging to this fleet.
     const vehicleResult = await this.db.query(
@@ -111,7 +117,7 @@ export class FleetService {
        LEFT JOIN driver_profiles dp
          ON dp.id::text = v.assigned_driver_id::text
 
-       WHERE v.fleet_owner_user_id::text = $1
+       WHERE (v.fleet_owner_user_id::text = $1 OR v.owner_user_id::text = $1)
 
        ORDER BY v.registration_number ASC`,
       [ownerId],
@@ -224,7 +230,7 @@ export class FleetService {
   // --------------------------------------------------
 
   async inviteDriver(user: any, dto: InviteDriverDto) {
-    const ownerId = this.getFleetOwnerId(user);
+    const ownerId = await this.getFleetOwnerId(user);
 
     const driverName = dto.driverName?.trim();
     const mobileNumber = dto.driverMobileNumber?.trim();
@@ -399,7 +405,7 @@ export class FleetService {
     vehicleId: string,
     dto: AssignDriverDto,
   ) {
-    const ownerId = this.getFleetOwnerId(user);
+    const ownerId = await this.getFleetOwnerId(user);
 
     if (!vehicleId) {
       throw new BadRequestException('Vehicle ID is required');
