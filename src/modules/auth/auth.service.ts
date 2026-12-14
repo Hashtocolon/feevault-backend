@@ -135,33 +135,73 @@ export class AuthService implements OnModuleInit {
       user = insertRes.rows[0];
     }
 
-    const profileRes = await this.db.query(
-      `SELECT id, is_profile_complete, gstin_status, fssai_status, company_name
-       FROM customer_profiles
-       WHERE user_id = $1`,
-      [user.id],
-    );
-
-    const profile = profileRes.rows[0] || null;
-    const isProfileComplete = profile ? Boolean(profile.is_profile_complete) : false;
-
     const consentRes = await this.db.query(
       `SELECT id FROM dpdp_consents WHERE user_id = $1 LIMIT 1`,
       [user.id],
     );
     const hasConsent = consentRes.rows.length > 0;
 
+    let profile: any = null;
+    let driver: any = null;
+    let isProfileComplete = false;
     let nextStep = 'HOME';
     let nextScreen = 'home';
-    if (isNewUser || !profile) {
-      nextStep = 'COMPANY_INFO';
-      nextScreen = 'profileSetup';
-    } else if (!isProfileComplete) {
-      nextStep = 'PROFILE_COMPLETION';
-      nextScreen = 'profileSetup';
-    } else if (!hasConsent) {
-      nextStep = 'PRIVACY_CONSENT';
-      nextScreen = 'consentSetup';
+    let onboardingStep = 'HOME';
+
+    if (user.role === 'driver') {
+      const driverRes = await this.db.query(
+        `SELECT id, full_name, partner_role, partner_status, kyc_status, assigned_vehicle_id, terms_accepted
+         FROM drivers
+         WHERE user_id = $1
+         LIMIT 1`,
+        [user.id],
+      );
+      driver = driverRes.rows[0] || null;
+      const driverKycDone =
+        driver &&
+        driver.kyc_status &&
+        !['pending', 'not_submitted'].includes(String(driver.kyc_status).toLowerCase());
+      isProfileComplete = Boolean(driver && driver.partner_role && driverKycDone);
+
+      if (isNewUser || !driver || !driver.partner_role) {
+        onboardingStep = 'ROLE_SELECTION';
+        nextStep = 'ROLE_SELECTION';
+        nextScreen = 'roleSelection';
+      } else if (!driverKycDone) {
+        onboardingStep = 'KYC_UPLOAD';
+        nextStep = 'KYC_UPLOAD';
+        nextScreen = 'kycSetup';
+      } else if (!driver.terms_accepted && !hasConsent) {
+        onboardingStep = 'PRIVACY_CONSENT';
+        nextStep = 'PRIVACY_CONSENT';
+        nextScreen = 'consentSetup';
+      } else {
+        onboardingStep = 'ACTIVE';
+        nextStep = 'HOME';
+        nextScreen = 'home';
+      }
+    } else {
+      const profileRes = await this.db.query(
+        `SELECT id, is_profile_complete, gstin_status, fssai_status, company_name
+         FROM customer_profiles
+         WHERE user_id = $1`,
+        [user.id],
+      );
+
+      profile = profileRes.rows[0] || null;
+      isProfileComplete = profile ? Boolean(profile.is_profile_complete) : false;
+
+      if (isNewUser || !profile) {
+        nextStep = 'COMPANY_INFO';
+        nextScreen = 'profileSetup';
+      } else if (!isProfileComplete) {
+        nextStep = 'PROFILE_COMPLETION';
+        nextScreen = 'profileSetup';
+      } else if (!hasConsent) {
+        nextStep = 'PRIVACY_CONSENT';
+        nextScreen = 'consentSetup';
+      }
+      onboardingStep = nextStep;
     }
 
     const jwtSecret = process.env.JWT_SECRET || 'zoop-jwt-super-secret-key-2026';
@@ -174,6 +214,7 @@ export class AuthService implements OnModuleInit {
         mobileNumber: user.mobile_number,
         role: user.role,
         customerId: profile ? profile.id : null,
+        driverId: driver ? driver.id : null,
         deviceId: deviceId || null,
         jti: crypto.randomUUID(),
       },
@@ -204,7 +245,9 @@ export class AuthService implements OnModuleInit {
         isProfileComplete,
         hasConsent,
         customerId: profile ? profile.id : null,
+        driverId: driver ? driver.id : null,
         companyName: profile ? profile.company_name : null,
+        onboardingStep,
         nextStep,
         nextScreen,
       },
