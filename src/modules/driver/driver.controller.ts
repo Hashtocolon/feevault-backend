@@ -345,6 +345,7 @@ export class DriverController {
   @UseInterceptors(
     FileFieldsInterceptor(
       [
+        { name: 'profilePhoto', maxCount: 1 },
         { name: 'aadhaarFrontPhoto', maxCount: 1 },
         { name: 'dlFrontPhoto', maxCount: 1 },
         { name: 'dlBackPhoto', maxCount: 1 },
@@ -388,6 +389,7 @@ export class DriverController {
     },
     @UploadedFiles()
     files: {
+      profilePhoto?: any[];
       aadhaarFrontPhoto?: any[];
       dlFrontPhoto?: any[];
       dlBackPhoto?: any[];

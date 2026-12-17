@@ -892,6 +892,7 @@ export class DriverService {
       dlExpiryDate: string;
     },
     files: {
+      profilePhoto?: any[];
       aadhaarFrontPhoto?: any[];
       dlFrontPhoto?: any[];
       dlBackPhoto?: any[];
@@ -1141,6 +1142,11 @@ export class DriverService {
         return `private://driver-kyc/${filename}`;
       };
 
+      const profilePhoto = files?.profilePhoto?.[0];
+      const avatarUrl = profilePhoto
+        ? await savePrivateImage(profilePhoto)
+        : null;
+
       const aadhaarPhotoPath =
         await savePrivateImage(aadhaarPhoto);
 
@@ -1258,6 +1264,15 @@ export class DriverService {
         [fullName, userId],
       );
 
+      if (avatarUrl) {
+        await this.db
+          .query(`UPDATE drivers SET avatar_url = $1 WHERE user_id = $2`, [
+            avatarUrl,
+            userId,
+          ])
+          .catch(() => {});
+      }
+
       return {
         userId,
         fullName,
@@ -1266,6 +1281,7 @@ export class DriverService {
         dlNumber,
         dlExpiryDate,
         kycStatus: 'SUBMITTED',
+        ...(avatarUrl ? { avatarUrl } : {}),
         nextStep:
           String(user.partner_role || '').toUpperCase() === 'DRIVER'
             ? 'BACKGROUND_CHECK'
