@@ -269,6 +269,71 @@ export class DriverService {
       ? 'ACTIVATED'
       : 'UNDER_REVIEW';
 
+    // Aggregate current month's completed trips & net earnings from trips table
+    let monthlyNetEarningsInr = 0;
+    let monthlyCompletedTrips = Number(driver.trips_completed || 0);
+    try {
+      const statsRes = await this.db.query(
+        `SELECT COUNT(*)::int AS completed_count,
+                COALESCE(SUM(t.net_partner_earning), 0)::numeric AS net_earnings
+         FROM trips t
+         LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
+         WHERE (t.driver_user_id = $1 OR d.user_id = $1)
+           AND (UPPER(t.status) IN ('COMPLETED', 'DELIVERED') OR t.pod_submitted_at IS NOT NULL)
+           AND COALESCE(t.pod_submitted_at, t.updated_at, t.created_at) >= date_trunc('month', NOW())`,
+        [userId],
+      );
+      const row = statsRes.rows[0];
+      if (row) {
+        monthlyNetEarningsInr = Math.round(Number(row.net_earnings || 0));
+        if (Number(row.completed_count || 0) > 0 || monthlyCompletedTrips === 0) {
+          monthlyCompletedTrips = Number(row.completed_count || 0);
+        }
+      }
+    } catch {}
+
+    // Fetch active trip dynamically from trips table
+    let activeTrip: any = null;
+    try {
+      const activeRes = await this.db.query(
+        `SELECT t.id, t.trip_ref, t.status, t.pickup_city, t.drop_city
+         FROM trips t
+         LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
+         WHERE (t.driver_user_id = $1 OR d.user_id = $1)
+           AND UPPER(COALESCE(t.status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'EXPIRED', '')
+         ORDER BY t.updated_at DESC
+         LIMIT 1`,
+        [userId],
+      );
+      const at = activeRes.rows[0];
+      if (at) {
+        activeTrip = {
+          tripId: at.trip_ref || String(at.id),
+          status: at.status,
+          pickupCity: at.pickup_city || null,
+          dropCity: at.drop_city || null,
+        };
+      }
+    } catch {}
+
+    // Fetch compliance alerts expiring within 30 days (1 month) or already expired
+    let complianceAlerts: any[] = [];
+    try {
+      const cal = await this.getComplianceCalendar(userId);
+      complianceAlerts = (cal?.documents || [])
+        .filter(
+          (doc: any) =>
+            typeof doc.daysRemaining === 'number' && doc.daysRemaining <= 30,
+        )
+        .map((doc: any) => ({
+          documentType: doc.documentType,
+          title: doc.title,
+          expiryDate: doc.expiryDate,
+          daysRemaining: doc.daysRemaining,
+          status: doc.daysRemaining <= 0 ? 'EXPIRED' : 'EXPIRING_SOON',
+        }));
+    } catch {}
+
     return {
       dutyStatus,
       partnerStatus,
@@ -282,30 +347,18 @@ export class DriverService {
         : null,
 
       monthlySummary: {
-        // Connect these values to actual earnings/trip tables
-        // when their database schema is available.
-        netEarningsInr: 0,
-
-        completedTrips: Number(
-          driver.trips_completed || 0,
-        ),
-
+        netEarningsInr: monthlyNetEarningsInr,
+        completedTrips: monthlyCompletedTrips,
         onTimeDeliveryRatePercent: Number(
           driver.on_time_delivery_rate || 0,
         ),
-
         tempComplianceScorePercent: Number(
           driver.temp_compliance_percent || 0,
         ),
       },
 
-      // Active trip query will be added after confirming
-      // your actual trips table and its status columns.
-      activeTrip: null,
-
-      // Compliance alerts will be connected to the
-      // compliance document expiry fields.
-      complianceAlerts: [],
+      activeTrip,
+      complianceAlerts,
     };
   }
 
