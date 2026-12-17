@@ -272,6 +272,16 @@ export class DriverController {
     };
   }
 
+  @Get('profile')
+  @UseGuards(JwtAuthGuard)
+  async getDriverProfile(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getDriverProfileSummary(userId);
+    return {
+      success: true,
+      data,
+    };
+  }
+
   @Get('profile/verification-status')
   @UseGuards(JwtAuthGuard)
   async getVerificationStatus(

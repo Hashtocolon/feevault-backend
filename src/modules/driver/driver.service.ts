@@ -12495,6 +12495,115 @@ export class DriverService {
   // GET /api/v1/driver/profile/verification-status
   // =====================================================
 
+  async getDriverProfileSummary(userId: string) {
+    const userRes = await this.db.query(
+      `SELECT id, mobile_number, partner_role FROM users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    if (!userRes.rows.length) {
+      throw new NotFoundException('Driver account not found.');
+    }
+    const user = userRes.rows[0];
+    const driverRes = await this.db.query(
+      `SELECT id, full_name, partner_role, partner_status, kyc_status, assigned_vehicle_id
+       FROM drivers WHERE user_id = $1 LIMIT 1`,
+      [userId],
+    );
+    const driver = driverRes.rows[0] || null;
+    const roleRaw = String(
+      driver?.partner_role || user.partner_role || 'DRIVER',
+    ).toUpperCase();
+    const roleLabels: Record<string, string> = {
+      OWNER_CUM_DRIVER: 'Owner-Cum-Driver',
+      FLEET_OWNER: 'Fleet Owner',
+      DRIVER: 'Fleet Driver',
+      AGGREGATOR: 'Fleet Aggregator',
+    };
+
+    const [fleetRes, vehicleRes, bgRes, verification] = await Promise.all([
+      this.db
+        .query(
+          `SELECT f.fleet_name, f.fleet_code
+           FROM fleets f
+           LEFT JOIN fleet_driver_links l ON l.fleet_id = f.id
+           WHERE f.owner_user_id = $1 OR l.driver_user_id = $1
+           ORDER BY f.created_at DESC
+           LIMIT 1`,
+          [userId],
+        )
+        .catch(() => ({ rows: [] })),
+      driver?.assigned_vehicle_id
+        ? this.db
+            .query(
+              `SELECT id, registration_number, vehicle_class, reefer_make, reefer_model
+               FROM vehicles WHERE id = $1 LIMIT 1`,
+              [driver.assigned_vehicle_id],
+            )
+            .catch(() => ({ rows: [] }))
+        : this.db
+            .query(
+              `SELECT id, registration_number, vehicle_class, reefer_make, reefer_model
+               FROM vehicles WHERE owner_user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+              [userId],
+            )
+            .catch(() => ({ rows: [] })),
+      this.db
+        .query(
+          `SELECT certificate_number, verification_method, verification_status, pvc_expiry_date
+           FROM driver_background_verifications
+           WHERE user_id = $1
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [userId],
+        )
+        .catch(() => ({ rows: [] })),
+      this.getVerificationStatus(userId).catch(() => null),
+    ]);
+
+    const vehicleRow = vehicleRes.rows[0] || null;
+    const bgRow = bgRes.rows[0] || null;
+    const fleetRow = fleetRes.rows[0] || null;
+
+    return {
+      profile: {
+        fullName: driver?.full_name || 'Zoopp Partner',
+        mobileNumber: user.mobile_number,
+        partnerRole: roleRaw,
+        partnerRoleLabel: roleLabels[roleRaw] || 'Partner',
+        partnerStatus: driver?.partner_status || 'PENDING_KYC',
+        kycStatus: driver?.kyc_status || 'PENDING',
+        isVerified:
+          String(driver?.partner_status || '').toUpperCase() === 'ACTIVE' ||
+          Boolean(verification?.canGoOnline),
+      },
+      linkedFleet: fleetRow
+        ? {
+            fleetName: fleetRow.fleet_name,
+            fleetCode: fleetRow.fleet_code,
+          }
+        : null,
+      vehicle: vehicleRow
+        ? {
+            vehicleId: vehicleRow.id,
+            registrationNumber: vehicleRow.registration_number,
+            vehicleClass: vehicleRow.vehicle_class,
+            reeferMake: vehicleRow.reefer_make,
+            reeferModel: vehicleRow.reefer_model,
+          }
+        : null,
+      background: bgRow
+        ? {
+            certificateNumber: bgRow.certificate_number,
+            verificationMethod: bgRow.verification_method,
+            verificationStatus: bgRow.verification_status,
+            pvcExpiryDate: bgRow.pvc_expiry_date,
+          }
+        : null,
+      checklist: verification?.checklist || {},
+      supportPhone: verification?.supportPhone || '+918049210000',
+    };
+  }
+
   async getVerificationStatus(userId: string) {
     const userResult = await this.db.query(
       `SELECT id, role, partner_role
