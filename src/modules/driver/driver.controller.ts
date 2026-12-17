@@ -55,7 +55,11 @@ export class DriverController {
   async getDashboard(
     @CurrentUser('userId') userId: string,
   ) {
-    return this.driverService.getDashboard(userId);
+    const data = await this.driverService.getDashboard(userId);
+    return {
+      success: true,
+      data,
+    };
   }
 
   // =====================================================
@@ -79,7 +83,7 @@ export class DriverController {
       success: true,
       message:
         data.dutyStatus === 'ONLINE'
-          ? 'You are now ONLINE. Ready to receive cold-chain dispatch waves.'
+          ? 'You are now ONLINE. Ready to receive Zoopp dispatch waves.'
           : 'Duty status set to OFFLINE. Location tracking stopped.',
       data,
     };
