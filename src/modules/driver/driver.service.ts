@@ -275,17 +275,17 @@ export class DriverService {
     try {
       const statsRes = await this.db.query(
         `SELECT COUNT(*)::int AS completed_count,
-                COALESCE(SUM(t.net_partner_earning), 0)::numeric AS net_earnings
+                COALESCE(SUM(COALESCE(t.net_payable_minor, t.net_partner_earning_minor, 0)), 0)::numeric AS net_earnings_minor
          FROM trips t
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
          WHERE (t.driver_user_id = $1 OR d.user_id = $1)
-           AND (UPPER(t.status) IN ('COMPLETED', 'DELIVERED') OR t.pod_submitted_at IS NOT NULL)
-           AND COALESCE(t.pod_submitted_at, t.updated_at, t.created_at) >= date_trunc('month', NOW())`,
+           AND (UPPER(COALESCE(t.status, '')) IN ('COMPLETED', 'DELIVERED') OR t.pod_submitted_timestamp IS NOT NULL)
+           AND COALESCE(t.pod_submitted_timestamp, t.updated_at, t.created_at) >= date_trunc('month', NOW())`,
         [userId],
       );
       const row = statsRes.rows[0];
       if (row) {
-        monthlyNetEarningsInr = Math.round(Number(row.net_earnings || 0));
+        monthlyNetEarningsInr = Math.round(Number(row.net_earnings_minor || 0) / 100);
         if (Number(row.completed_count || 0) > 0 || monthlyCompletedTrips === 0) {
           monthlyCompletedTrips = Number(row.completed_count || 0);
         }
@@ -296,8 +296,9 @@ export class DriverService {
     let activeTrip: any = null;
     try {
       const activeRes = await this.db.query(
-        `SELECT t.id, t.trip_ref, t.status, t.pickup_city, t.drop_city
+        `SELECT t.id, t.trip_ref, t.status, b.origin_city, b.destination_city
          FROM trips t
+         LEFT JOIN bookings b ON b.id = t.booking_id
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
          WHERE (t.driver_user_id = $1 OR d.user_id = $1)
            AND UPPER(COALESCE(t.status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'EXPIRED', '')
@@ -310,8 +311,8 @@ export class DriverService {
         activeTrip = {
           tripId: at.trip_ref || String(at.id),
           status: at.status,
-          pickupCity: at.pickup_city || null,
-          dropCity: at.drop_city || null,
+          pickupCity: at.origin_city || null,
+          dropCity: at.destination_city || null,
         };
       }
     } catch {}
@@ -12707,9 +12708,12 @@ export class DriverService {
     // 2. Sync Trip lifecycle & Payout events from trips table
     try {
       const tripsRes = await this.db.query(
-        `SELECT t.id, t.trip_ref, t.status, t.pickup_status, t.pod_submitted_at,
-                t.pickup_city, t.drop_city, t.net_partner_earning, t.payout_status
+        `SELECT t.id, t.trip_ref, t.status, t.pickup_status, t.pod_submitted_timestamp,
+                b.origin_city, b.destination_city,
+                COALESCE(t.net_payable_minor, t.net_partner_earning_minor, 0) AS net_earning_minor,
+                t.payout_status
          FROM trips t
+         LEFT JOIN bookings b ON b.id = t.booking_id
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
          WHERE t.driver_user_id = $1 OR d.user_id = $1
          ORDER BY t.updated_at DESC
@@ -12729,7 +12733,7 @@ export class DriverService {
             dedupeKey: `TRIP_START_${t.id}`,
           });
         }
-        if (st === 'COMPLETED' || st === 'DELIVERED' || t.pod_submitted_at) {
+        if (st === 'COMPLETED' || st === 'DELIVERED' || t.pod_submitted_timestamp) {
           await this.createDriverNotification({
             userId,
             category: 'TRIPS',
@@ -12739,12 +12743,13 @@ export class DriverService {
             dedupeKey: `TRIP_DONE_${t.id}`,
           });
         }
-        if (String(t.payout_status || '').toUpperCase() === 'PAID' && t.net_partner_earning) {
+        const netInr = Math.round(Number(t.net_earning_minor || 0) / 100);
+        if (String(t.payout_status || '').toUpperCase() === 'PAID' && netInr > 0) {
           await this.createDriverNotification({
             userId,
             category: 'PAYOUTS',
             title: 'Payout Credited',
-            message: `₹${Number(t.net_partner_earning).toLocaleString('en-IN')} credited to your bank for Trip ${ref}.`,
+            message: `₹${netInr.toLocaleString('en-IN')} credited to your bank for Trip ${ref}.`,
             tripId: ref,
             dedupeKey: `PAYOUT_PAID_${t.id}`,
           });
