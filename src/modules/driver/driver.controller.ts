@@ -272,6 +272,17 @@ export class DriverController {
     };
   }
 
+  @Post('fcm-token')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async registerFcmToken(
+    @CurrentUser('userId') userId: string,
+    @Body('fcmToken') fcmToken: string,
+  ) {
+    const data = await this.driverService.registerFcmToken(userId, fcmToken);
+    return { success: true, data };
+  }
+
   @Get('notifications')
   @UseGuards(JwtAuthGuard)
   async getDriverNotifications(@CurrentUser('userId') userId: string) {

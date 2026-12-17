@@ -14,6 +14,7 @@ import { randomUUID, createHash } from 'crypto';
 
 
 import { DatabaseService } from '../../database/database.service';
+import { sendDriverFcmPush } from './firebase-push';
 
 import { SubmitBankDetailsDto } from './dto/submit-bank-details.dto';
 import { SubmitBackgroundCheckDto } from './dto/submit-background-check.dto';
@@ -12551,6 +12552,19 @@ export class DriverService {
     `);
   }
 
+  async registerFcmToken(userId: string, fcmToken: string) {
+    const token = (fcmToken || '').trim();
+    if (!token) {
+      throw new BadRequestException('fcmToken is required.');
+    }
+    await this.db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS fcm_token TEXT`);
+    await this.db.query(`UPDATE users SET fcm_token = $1 WHERE id = $2`, [
+      token,
+      userId,
+    ]);
+    return { registered: true };
+  }
+
   async createDriverNotification(input: {
     userId: string;
     category: 'TRIPS' | 'ALERTS' | 'PAYOUTS' | 'COMPLIANCE' | 'FLEET';
@@ -12561,11 +12575,13 @@ export class DriverService {
   }) {
     try {
       await this.ensureDriverNotificationsTable();
+      let inserted = false;
       if (input.dedupeKey) {
-        await this.db.query(
+        const ins = await this.db.query(
           `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
            VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+           RETURNING id`,
           [
             input.userId,
             input.category,
@@ -12575,6 +12591,7 @@ export class DriverService {
             input.dedupeKey,
           ],
         );
+        inserted = (ins.rowCount ?? 0) > 0;
       } else {
         await this.db.query(
           `INSERT INTO driver_notifications (user_id, category, title, message, trip_id)
@@ -12587,6 +12604,25 @@ export class DriverService {
             input.tripId || null,
           ],
         );
+        inserted = true;
+      }
+
+      if (inserted) {
+        this.db
+          .query(`SELECT fcm_token FROM users WHERE id = $1 LIMIT 1`, [input.userId])
+          .then((res) => {
+            const token = res?.rows?.[0]?.fcm_token;
+            if (token) {
+              return sendDriverFcmPush(token, {
+                title: input.title,
+                body: input.message,
+                category: input.category,
+                tripId: input.tripId || null,
+              });
+            }
+            return false;
+          })
+          .catch(() => {});
       }
     } catch {}
   }
