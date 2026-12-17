@@ -12521,7 +12521,7 @@ export class DriverService {
     }
     const user = userRes.rows[0];
     const driverRes = await this.db.query(
-      `SELECT id, full_name, partner_role, partner_status, kyc_status, assigned_vehicle_id
+      `SELECT id, full_name, avatar_url, partner_role, partner_status, kyc_status, assigned_vehicle_id
        FROM drivers WHERE user_id = $1 LIMIT 1`,
       [userId],
     );
