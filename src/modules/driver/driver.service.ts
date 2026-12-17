@@ -12589,13 +12589,22 @@ export class DriverService {
     const kycRow = kycRes.rows[0] || null;
     const bankRow = bankRes.rows[0] || null;
     const fleetRow = fleetRes.rows[0] || null;
+    const isDriverOnly = roleRaw === 'DRIVER';
     const rawAadhaar = String(kycRow?.aadhaar_number || '').replace(/\D/g, '');
+    const formattedAadhaar =
+      rawAadhaar.length === 12
+        ? rawAadhaar.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3')
+        : rawAadhaar || null;
     const maskedAadhaar =
-      rawAadhaar.length >= 4 ? `•••• •••• ${rawAadhaar.slice(-4)}` : null;
+      isDriverOnly && rawAadhaar.length >= 4
+        ? `•••• •••• ${rawAadhaar.slice(-4)}`
+        : formattedAadhaar;
     const rawAcc = String(bankRow?.account_number || '');
     const maskedAccountNumber =
-      bankRow?.masked_account_number ||
-      (rawAcc.length >= 4 ? `•••• •••• ${rawAcc.slice(-4)}` : null);
+      !isDriverOnly && rawAcc
+        ? rawAcc
+        : bankRow?.masked_account_number ||
+          (rawAcc.length >= 4 ? `•••• •••• ${rawAcc.slice(-4)}` : null);
 
     return {
       profile: {
