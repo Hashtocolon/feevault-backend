@@ -396,6 +396,17 @@ export class DriverController {
       data,
     };
   }
+  // API 4.0 - List Dynamic Vehicle Classes
+  @Get('vehicle-classes')
+  @UseGuards(JwtAuthGuard)
+  async getVehicleClasses() {
+    const data = await this.driverService.getVehicleClasses();
+    return {
+      success: true,
+      data,
+    };
+  }
+
   // API 4.1 - Register Vehicle and Upload Documents
   @Post('kyc/vehicle')
   @UseGuards(JwtAuthGuard)

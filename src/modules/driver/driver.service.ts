@@ -1279,12 +1279,55 @@ export class DriverService {
       throw error;
     }
   }
+  private async ensureVehicleClassRequestsTable() {
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS vehicle_class_requests (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        class_code TEXT UNIQUE NOT NULL,
+        label TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        requested_by_user_id UUID,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        reviewed_at TIMESTAMPTZ
+      )
+    `);
+  }
+
+  async getVehicleClasses() {
+    const baseClasses = [
+      { label: 'Reefer Mini (Tata 407)', value: 'REEFER_MINI' },
+      { label: 'Reefer 14 ft', value: 'REEFER_14FT' },
+      { label: 'Reefer 17 ft (Eicher)', value: 'REEFER_17FT' },
+      { label: 'Reefer 20 ft Single-Temp', value: 'REEFER_20FT' },
+      { label: 'Reefer 24 ft Multi-Temp', value: 'REEFER_24FT' },
+    ];
+    await this.ensureVehicleClassRequestsTable();
+    const res = await this.db.query(
+      `SELECT class_code, label
+       FROM vehicle_class_requests
+       WHERE UPPER(status) = 'APPROVED'
+       ORDER BY created_at ASC`,
+    );
+    const approved = res.rows.map((r: any) => ({
+      label: r.label,
+      value: r.class_code,
+    }));
+    return {
+      classes: [
+        ...baseClasses,
+        ...approved,
+        { label: 'Other (Specify)', value: 'OTHER' },
+      ],
+    };
+  }
+
   // API 4.1 - Register Vehicle
   async registerVehicle(
     userId: string,
     body: {
       vehicleNumber: string;
       vehicleClass: string;
+      customVehicleClass?: string;
       payloadCapacityKg: string;
       isNewVehicle?: string | boolean;
       fitnessExpiryDate?: string;
@@ -1400,15 +1443,42 @@ export class DriverService {
       'vclass_976a1dab',
     ];
 
-    const databaseVehicleClass =
+    let databaseVehicleClass =
       classMapping[vehicleClass] || vehicleClass.toLowerCase();
 
-    if (
-      !allowedDatabaseClasses.includes(databaseVehicleClass)
-    ) {
-      throw new BadRequestException(
-        `Unsupported vehicle class ${vehicleClass}. Allowed: REEFER_MINI, REEFER_14FT, REEFER_17FT, REEFER_20FT, REEFER_24FT.`,
+    if (vehicleClass === 'OTHER') {
+      const customLabel = String(body?.customVehicleClass || '').trim();
+      if (!customLabel) {
+        throw new BadRequestException(
+          'Please enter the custom vehicle class name',
+        );
+      }
+      const slug = customLabel
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+      const classCode = `CUSTOM_${slug || Date.now()}`;
+      await this.ensureVehicleClassRequestsTable();
+      await this.db.query(
+        `INSERT INTO vehicle_class_requests (class_code, label, status, requested_by_user_id)
+         VALUES ($1, $2, 'PENDING', $3)
+         ON CONFLICT (class_code) DO NOTHING`,
+        [classCode, customLabel, userId],
       );
+      databaseVehicleClass = 'vclass_20ft_sr';
+    } else if (!allowedDatabaseClasses.includes(databaseVehicleClass)) {
+      await this.ensureVehicleClassRequestsTable();
+      const approvedRes = await this.db.query(
+        `SELECT 1 FROM vehicle_class_requests WHERE class_code = $1 AND UPPER(status) = 'APPROVED' LIMIT 1`,
+        [vehicleClass],
+      );
+      if (approvedRes.rows.length > 0) {
+        databaseVehicleClass = 'vclass_20ft_sr';
+      } else {
+        throw new BadRequestException(
+          `Unsupported vehicle class ${vehicleClass}. Allowed: REEFER_MINI, REEFER_14FT, REEFER_17FT, REEFER_20FT, REEFER_24FT, or OTHER.`,
+        );
+      }
     }
 
     // Mandatory documents
