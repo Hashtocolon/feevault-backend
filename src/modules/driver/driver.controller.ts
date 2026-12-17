@@ -272,6 +272,32 @@ export class DriverController {
     };
   }
 
+  @Get('notifications')
+  @UseGuards(JwtAuthGuard)
+  async getDriverNotifications(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.getDriverNotifications(userId);
+    return { success: true, data };
+  }
+
+  @Patch('notifications/read-all')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async markAllNotificationsRead(@CurrentUser('userId') userId: string) {
+    const data = await this.driverService.markAllNotificationsRead(userId);
+    return { success: true, data };
+  }
+
+  @Patch('notifications/:id/read')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async markNotificationRead(
+    @CurrentUser('userId') userId: string,
+    @Param('id') id: string,
+  ) {
+    const data = await this.driverService.markNotificationRead(userId, id);
+    return { success: true, data };
+  }
+
   @Get('profile')
   @UseGuards(JwtAuthGuard)
   async getDriverProfile(@CurrentUser('userId') userId: string) {

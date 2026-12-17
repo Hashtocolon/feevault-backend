@@ -872,6 +872,25 @@ export class DriverService {
       [userId],
     );
 
+    if (fleet.owner_user_id) {
+      const drvRes = await this.db
+        .query(`SELECT full_name, mobile_number FROM users WHERE id = $1 LIMIT 1`, [
+          userId,
+        ])
+        .catch(() => ({ rows: [] }));
+      const drvName =
+        drvRes.rows[0]?.full_name ||
+        drvRes.rows[0]?.mobile_number ||
+        'A driver';
+      await this.createDriverNotification({
+        userId: fleet.owner_user_id,
+        category: 'FLEET',
+        title: 'Driver Join Request',
+        message: `${drvName} requested to join your fleet (${fleet.fleet_name}).`,
+        dedupeKey: `FLEET_JOIN_${fleet.id}_${userId}`,
+      });
+    }
+
     return {
       fleetId: fleet.id,
       fleetName: fleet.fleet_name,
@@ -12510,6 +12529,173 @@ export class DriverService {
   // API 8.1: GET APPLICATION VERIFICATION STATUS
   // GET /api/v1/driver/profile/verification-status
   // =====================================================
+
+  private async ensureDriverNotificationsTable() {
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS driver_notifications (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        trip_id TEXT,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        dedupe_key TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await this.db.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_driver_notifications_user_dedupe
+      ON driver_notifications (user_id, dedupe_key)
+      WHERE dedupe_key IS NOT NULL
+    `);
+  }
+
+  async createDriverNotification(input: {
+    userId: string;
+    category: 'TRIPS' | 'ALERTS' | 'PAYOUTS' | 'COMPLIANCE' | 'FLEET';
+    title: string;
+    message: string;
+    tripId?: string | null;
+    dedupeKey?: string;
+  }) {
+    try {
+      await this.ensureDriverNotificationsTable();
+      if (input.dedupeKey) {
+        await this.db.query(
+          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+          [
+            input.userId,
+            input.category,
+            input.title,
+            input.message,
+            input.tripId || null,
+            input.dedupeKey,
+          ],
+        );
+      } else {
+        await this.db.query(
+          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            input.userId,
+            input.category,
+            input.title,
+            input.message,
+            input.tripId || null,
+          ],
+        );
+      }
+    } catch {}
+  }
+
+  async getDriverNotifications(userId: string) {
+    await this.ensureDriverNotificationsTable();
+
+    // 1. Sync Compliance documents expiring within 1 month (<= 30 days)
+    try {
+      const cal = await this.getComplianceCalendar(userId);
+      for (const item of cal?.documents || []) {
+        if (typeof item.daysRemaining === 'number' && item.daysRemaining <= 30) {
+          const docLabel = item.documentName || item.documentCode || 'Document';
+          const msg =
+            item.daysRemaining <= 0
+              ? `${docLabel} has expired. Upload renewal to stay eligible for dispatch.`
+              : `${docLabel} expires in ${item.daysRemaining} days.`;
+          await this.createDriverNotification({
+            userId,
+            category: 'COMPLIANCE',
+            title: 'Document Expiring Soon',
+            message: msg,
+            dedupeKey: `COMP_${item.documentCode}_${item.expiryDate || 'NA'}`,
+          });
+        }
+      }
+    } catch {}
+
+    // 2. Sync Trip lifecycle & Payout events from trips table
+    try {
+      const tripsRes = await this.db.query(
+        `SELECT t.id, t.trip_ref, t.status, t.pickup_status, t.pod_submitted_at,
+                t.pickup_city, t.drop_city, t.net_partner_earning, t.payout_status
+         FROM trips t
+         LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
+         WHERE t.driver_user_id = $1 OR d.user_id = $1
+         ORDER BY t.updated_at DESC
+         LIMIT 20`,
+        [userId],
+      );
+      for (const t of tripsRes.rows) {
+        const ref = t.trip_ref || String(t.id).slice(0, 8);
+        const st = String(t.status || '').toUpperCase();
+        if (st === 'IN_TRANSIT' || String(t.pickup_status || '').toUpperCase() === 'COMPLETED') {
+          await this.createDriverNotification({
+            userId,
+            category: 'TRIPS',
+            title: 'Trip Started',
+            message: `Shipper sign-off done. Trip ${ref} is now live!`,
+            tripId: ref,
+            dedupeKey: `TRIP_START_${t.id}`,
+          });
+        }
+        if (st === 'COMPLETED' || st === 'DELIVERED' || t.pod_submitted_at) {
+          await this.createDriverNotification({
+            userId,
+            category: 'TRIPS',
+            title: 'Trip Completed',
+            message: `Trip ${ref} completed & e-POD submitted.`,
+            tripId: ref,
+            dedupeKey: `TRIP_DONE_${t.id}`,
+          });
+        }
+        if (String(t.payout_status || '').toUpperCase() === 'PAID' && t.net_partner_earning) {
+          await this.createDriverNotification({
+            userId,
+            category: 'PAYOUTS',
+            title: 'Payout Credited',
+            message: `₹${Number(t.net_partner_earning).toLocaleString('en-IN')} credited to your bank for Trip ${ref}.`,
+            tripId: ref,
+            dedupeKey: `PAYOUT_PAID_${t.id}`,
+          });
+        }
+      }
+    } catch {}
+
+    const listRes = await this.db.query(
+      `SELECT id, category, title, message, trip_id AS "tripId", is_read AS "isRead", created_at AS "createdAt"
+       FROM driver_notifications
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [userId],
+    );
+
+    const unreadCount = listRes.rows.filter((r: any) => !r.isRead).length;
+    return {
+      notifications: listRes.rows,
+      unreadCount,
+    };
+  }
+
+  async markNotificationRead(userId: string, id: string) {
+    await this.ensureDriverNotificationsTable();
+    await this.db.query(
+      `UPDATE driver_notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`,
+      [id, userId],
+    );
+    return { id, isRead: true };
+  }
+
+  async markAllNotificationsRead(userId: string) {
+    await this.ensureDriverNotificationsTable();
+    await this.db.query(
+      `UPDATE driver_notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE`,
+      [userId],
+    );
+    return { updated: true };
+  }
 
   async getDriverProfileSummary(userId: string) {
     const userRes = await this.db.query(
