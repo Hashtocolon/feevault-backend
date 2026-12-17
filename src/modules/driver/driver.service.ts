@@ -12601,6 +12601,7 @@ export class DriverService {
       profile: {
         fullName: driver?.full_name || 'Zoopp Partner',
         mobileNumber: user.mobile_number,
+        avatarUrl: driver?.avatar_url || null,
         partnerRole: roleRaw,
         partnerRoleLabel: roleLabels[roleRaw] || 'Partner',
         partnerStatus: driver?.partner_status || 'PENDING_KYC',
