@@ -291,35 +291,106 @@ export class AuthService implements OnModuleInit {
         driver &&
         driver.kyc_status &&
         !['pending', 'not_submitted'].includes(String(driver.kyc_status).toLowerCase());
-      isProfileComplete = Boolean(driver && driver.partner_role && driverKycDone);
+
+      // Check remaining onboarding tables for exact step-by-step resume
+      const [fleetLinkRes, vehicleRes, bankRes, bgRes, reviewsRes] =
+        await Promise.all([
+          this.db
+            .query(
+              `SELECT 1 FROM fleet_driver_links WHERE driver_user_id = $1 LIMIT 1`,
+              [user.id],
+            )
+            .catch(() => ({ rows: [] })),
+          driver?.assigned_vehicle_id
+            ? this.db
+                .query(
+                  `SELECT id, reefer_make FROM vehicles WHERE id = $1 LIMIT 1`,
+                  [driver.assigned_vehicle_id],
+                )
+                .catch(() => ({ rows: [] }))
+            : this.db
+                .query(
+                  `SELECT id, reefer_make FROM vehicles WHERE owner_user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+                  [user.id],
+                )
+                .catch(() => ({ rows: [] })),
+          this.db
+            .query(
+              `SELECT 1 FROM driver_bank_accounts WHERE user_id = $1 LIMIT 1`,
+              [user.id],
+            )
+            .catch(() => ({ rows: [] })),
+          this.db
+            .query(
+              `SELECT 1 FROM driver_background_verifications WHERE user_id = $1 LIMIT 1`,
+              [user.id],
+            )
+            .catch(() => ({ rows: [] })),
+          this.db
+            .query(
+              `SELECT section, verification_status FROM driver_onboarding_reviews WHERE user_id = $1`,
+              [user.id],
+            )
+            .catch(() => ({ rows: [] })),
+        ]);
+
+      const partnerRoleUpper = String(driver?.partner_role || '').toUpperCase();
+      const isEmployedDriver = partnerRoleUpper === 'DRIVER';
+      const vehicleRow = vehicleRes.rows[0] || null;
+      const hasVehicle = Boolean(driver?.assigned_vehicle_id || vehicleRow);
+      const hasHygieneReefer =
+        isEmployedDriver ||
+        Boolean(vehicleRow?.reefer_make) ||
+        reviewsRes.rows.some((r: any) => r.section === 'hygieneReefer');
+      const hasBank = bankRes.rows.length > 0;
+      const hasBackground = bgRes.rows.length > 0;
+      const hasFleetLink = !isEmployedDriver || fleetLinkRes.rows.length > 0;
+      const isPartnerActive = ['active', 'approved'].includes(
+        String(driver?.partner_status || '').toLowerCase(),
+      );
+
+      isProfileComplete = Boolean(
+        driver &&
+          driver.partner_role &&
+          driverKycDone &&
+          (isEmployedDriver || (hasVehicle && hasHygieneReefer)) &&
+          hasBank &&
+          hasBackground &&
+          isPartnerActive,
+      );
 
       if (isNewUser || !driver || !driver.partner_role) {
         onboardingStep = 'ROLE_SELECTION';
         nextStep = 'ROLE_SELECTION';
         nextScreen = 'roleSelection';
-      } else if (
-        ['fleet_owner', 'aggregator'].includes(String(driver.partner_role).toLowerCase()) &&
-        !driver.assigned_vehicle_id
-      ) {
-        onboardingStep = 'VEHICLE_KYC';
-        nextStep = 'VEHICLE_KYC';
-        nextScreen = 'vehicleSetup';
+      } else if (!hasFleetLink) {
+        onboardingStep = 'LINK_FLEET';
+        nextStep = 'LINK_FLEET';
+        nextScreen = 'linkFleet';
       } else if (!driverKycDone) {
         onboardingStep = 'PERSONAL_KYC';
         nextStep = 'PERSONAL_KYC';
         nextScreen = 'kycSetup';
-      } else if (!driver.assigned_vehicle_id) {
+      } else if (!isEmployedDriver && !hasVehicle) {
         onboardingStep = 'VEHICLE_KYC';
         nextStep = 'VEHICLE_KYC';
         nextScreen = 'vehicleSetup';
-      } else if (String(driver.partner_status || '').toLowerCase() === 'pending_review') {
-        onboardingStep = 'UNDER_REVIEW';
-        nextStep = 'UNDER_REVIEW';
+      } else if (!isEmployedDriver && !hasHygieneReefer) {
+        onboardingStep = 'HYGIENE_REEFER_KYC';
+        nextStep = 'HYGIENE_REEFER_KYC';
+        nextScreen = 'hygieneSetup';
+      } else if (!hasBank) {
+        onboardingStep = 'BANK_PAYOUT_VERIFICATION';
+        nextStep = 'BANK_PAYOUT_VERIFICATION';
+        nextScreen = 'bankSetup';
+      } else if (!hasBackground) {
+        onboardingStep = 'BACKGROUND_CHECK';
+        nextStep = 'BACKGROUND_CHECK';
+        nextScreen = 'backgroundSetup';
+      } else if (!isPartnerActive) {
+        onboardingStep = 'APPLICATION_REVIEW';
+        nextStep = 'APPLICATION_REVIEW';
         nextScreen = 'reviewWait';
-      } else if (!driver.terms_accepted && !hasConsent) {
-        onboardingStep = 'PRIVACY_CONSENT';
-        nextStep = 'PRIVACY_CONSENT';
-        nextScreen = 'consentSetup';
       } else {
         onboardingStep = 'ACTIVE';
         nextStep = 'HOME';
