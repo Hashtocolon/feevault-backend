@@ -342,7 +342,7 @@ export class AuthService implements OnModuleInit {
         isEmployedDriver ||
         Boolean(vehicleRow?.reefer_make) ||
         reviewsRes.rows.some((r: any) => r.section === 'hygieneReefer');
-      const hasBank = bankRes.rows.length > 0;
+      const hasBank = isEmployedDriver || bankRes.rows.length > 0;
       const hasBackground = bgRes.rows.length > 0;
       const hasFleetLink = !isEmployedDriver || fleetLinkRes.rows.length > 0;
       const isPartnerActive = ['active', 'approved'].includes(

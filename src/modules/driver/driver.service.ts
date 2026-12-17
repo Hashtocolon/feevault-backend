@@ -1266,7 +1266,10 @@ export class DriverService {
         dlNumber,
         dlExpiryDate,
         kycStatus: 'SUBMITTED',
-        nextStep: 'VEHICLE_KYC',
+        nextStep:
+          String(user.partner_role || '').toUpperCase() === 'DRIVER'
+            ? 'BACKGROUND_CHECK'
+            : 'VEHICLE_KYC',
       };
     } catch (error) {
       // Remove uploaded files if database saving fails
@@ -12540,6 +12543,7 @@ export class DriverService {
         fixScreen: 's-bank-kyc',
         resubmitEndpoint:
           '/api/v1/driver/kyc/bank',
+        notApplicable: isEmployedDriver,
       },
       {
         key: 'backgroundCheck',
