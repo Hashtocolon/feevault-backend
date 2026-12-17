@@ -104,6 +104,29 @@ export class DriverController {
     };
   }
 
+  // =====================================================
+  // RENEW COMPLIANCE DOCUMENT
+  // POST /api/v1/driver/compliance/documents/renew
+  // =====================================================
+
+  @Post('compliance/documents/renew')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(
+    FileInterceptor('documentFile', {
+      limits: {
+        fileSize: 10 * 1024 * 1024,
+      },
+    }),
+  )
+  async renewComplianceDocument(
+    @CurrentUser('userId') userId: string,
+    @Body() body: any,
+    @UploadedFile() file: any,
+  ) {
+    return this.driverService.renewComplianceDocument(userId, body, file);
+  }
+
 
   // ==============================================
   // API 6.1: SUBMIT BANK ACCOUNT & UPI DETAILS

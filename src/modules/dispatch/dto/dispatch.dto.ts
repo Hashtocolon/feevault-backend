@@ -1,16 +1,11 @@
-import { IsString, IsOptional } from 'class-validator';
-
-export class EscalateOpsDto {
-  @IsString()
-  reason: string;
-
-  @IsString()
-  @IsOptional()
-  note?: string;
-}
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CancelBookingDto {
-  @IsString()
-  reason: string;
+  @IsOptional() @IsString() @MaxLength(100)
+  reason?: string;
 }
 
+export class EscalateOpsDto {
+  @IsOptional() @IsString() @MaxLength(500)
+  notes?: string;
+}

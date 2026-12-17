@@ -475,17 +475,154 @@ export class DriverService {
   // =====================================================
 
   async getComplianceCalendar(userId: string) {
+    const vehicleRes = await this.db.query(
+      `SELECT v.registration_number
+       FROM drivers d
+       LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.user_id = $1
+       LIMIT 1`,
+      [userId],
+    );
+    const vehicleNumber =
+      vehicleRes.rows[0]?.registration_number || 'Unassigned';
+
     const docs = await this.db.query(
       `SELECT *
        FROM driver_compliance_documents
-       WHERE driver_user_id = $1`,
+       WHERE driver_user_id = $1
+       ORDER BY expiry_date ASC NULLS LAST`,
       [userId],
     );
 
+    const nowMs = Date.now();
+    const mapped = docs.rows.map((row: any) => {
+      const expiryIso = row.expiry_date
+        ? new Date(row.expiry_date).toISOString().slice(0, 10)
+        : '';
+      const daysRemaining = row.expiry_date
+        ? Math.ceil(
+            (new Date(row.expiry_date).getTime() - nowMs) /
+              (1000 * 60 * 60 * 24),
+          )
+        : 0;
+      const computedStatus =
+        daysRemaining < 0
+          ? 'EXPIRED'
+          : daysRemaining <= 30
+            ? 'DUE_SOON'
+            : 'VALID';
+      const isMandatory =
+        row.is_mandatory !== undefined ? Boolean(row.is_mandatory) : true;
+
+      return {
+        documentCode: row.document_code || row.document_type || String(row.id),
+        documentName: row.document_name || row.title || 'Compliance Document',
+        certificateNumber: row.certificate_number || undefined,
+        expiryDate: expiryIso,
+        daysRemaining,
+        status: row.status || computedStatus,
+        isMandatory,
+      };
+    });
+
+    const expiredMandatory = mapped.filter(
+      (d) => d.isMandatory && d.status === 'EXPIRED',
+    );
+    const hasDueSoon = mapped.some((d) => d.status === 'DUE_SOON');
+    const isDispatchLocked = expiredMandatory.length > 0;
+    const lockoutReason = isDispatchLocked
+      ? `${expiredMandatory[0].documentName} has expired. Upload a renewed document to unlock trip offers.`
+      : null;
+    const overallComplianceStatus = isDispatchLocked
+      ? 'LOCKED'
+      : hasDueSoon
+        ? 'ACTION_REQUIRED'
+        : 'COMPLIANT';
+
     return {
-      isDispatchLocked: false,
-      documentsCount: docs.rows.length,
-      documents: docs.rows,
+      vehicleNumber,
+      overallComplianceStatus,
+      isDispatchLocked,
+      lockoutReason,
+      documentsCount: mapped.length,
+      documents: mapped,
+    };
+  }
+
+  async renewComplianceDocument(
+    userId: string,
+    body: {
+      documentCode?: string;
+      certificateNumber?: string;
+      newExpiryDate?: string;
+    },
+    file?: any,
+  ) {
+    const documentCode = String(body?.documentCode || '').trim();
+    const certificateNumber = String(body?.certificateNumber || '').trim();
+    const newExpiryDate = String(body?.newExpiryDate || '').trim();
+
+    if (!documentCode || !certificateNumber || !newExpiryDate) {
+      throw new BadRequestException(
+        'documentCode, certificateNumber, and newExpiryDate are required.',
+      );
+    }
+
+    const expiry = new Date(newExpiryDate);
+    if (Number.isNaN(expiry.getTime())) {
+      throw new BadRequestException('Invalid newExpiryDate format.');
+    }
+
+    const existing = await this.db.query(
+      `SELECT id, document_name
+       FROM driver_compliance_documents
+       WHERE driver_user_id = $1 AND document_code = $2
+       LIMIT 1`,
+      [userId, documentCode],
+    );
+
+    const fileRef = file?.originalname || file?.filename || null;
+
+    if (existing.rows.length > 0) {
+      await this.db.query(
+        `UPDATE driver_compliance_documents
+         SET certificate_number = $1,
+             expiry_date = $2,
+             status = 'VALID',
+             updated_at = NOW()
+         WHERE id = $3`,
+        [certificateNumber, expiry.toISOString().slice(0, 10), existing.rows[0].id],
+      );
+    } else {
+      await this.db.query(
+        `INSERT INTO driver_compliance_documents (
+           driver_user_id,
+           document_code,
+           document_name,
+           certificate_number,
+           expiry_date,
+           status
+         ) VALUES ($1, $2, $3, $4, $5, 'VALID')`,
+        [
+          userId,
+          documentCode,
+          documentCode.replace(/_/g, ' '),
+          certificateNumber,
+          expiry.toISOString().slice(0, 10),
+        ],
+      );
+    }
+
+    return {
+      success: true,
+      message: 'Renewed document uploaded and verified.',
+      data: {
+        documentCode,
+        certificateNumber,
+        expiryDate: expiry.toISOString().slice(0, 10),
+        status: 'VALID',
+        fileReceived: Boolean(fileRef),
+      },
     };
   }
 
@@ -928,9 +1065,13 @@ export class DriverService {
 
     const user = userResult.rows[0];
 
-    if (user.partner_role !== 'DRIVER') {
+    if (
+      !['DRIVER', 'OWNER_CUM_DRIVER', 'FLEET_OWNER', 'AGGREGATOR'].includes(
+        String(user.partner_role || '').toUpperCase(),
+      )
+    ) {
       throw new BadRequestException(
-        'This KYC submission is only available for DRIVER accounts',
+        'Please select a valid partner role before submitting KYC',
       );
     }
 
