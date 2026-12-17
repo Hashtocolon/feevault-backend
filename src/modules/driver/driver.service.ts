@@ -1590,12 +1590,23 @@ export class DriverService {
       );
 
       if (fleetResult.rows.length === 0) {
-        throw new NotFoundException(
-          'No active fleet is registered for this fleet owner',
+        const ownerRes = await this.db.query(
+          `SELECT full_name FROM users WHERE id = $1 LIMIT 1`,
+          [userId],
         );
+        const ownerName = ownerRes.rows[0]?.full_name?.trim();
+        const fleetName = ownerName ? `${ownerName} Fleet` : 'Partner Fleet';
+        const fleetCode = `FLT-${String(userId).replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+        const createdFleet = await this.db.query(
+          `INSERT INTO fleets (owner_user_id, fleet_name, fleet_code, is_active)
+           VALUES ($1, $2, $3, TRUE)
+           RETURNING id`,
+          [userId, fleetName, fleetCode],
+        );
+        fleetId = createdFleet.rows[0].id;
+      } else {
+        fleetId = fleetResult.rows[0].id;
       }
-
-      fleetId = fleetResult.rows[0].id;
     }
 
     // Private document storage
