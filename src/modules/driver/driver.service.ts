@@ -12520,7 +12520,7 @@ export class DriverService {
       AGGREGATOR: 'Fleet Aggregator',
     };
 
-    const [fleetRes, vehicleRes, bgRes, verification] = await Promise.all([
+    const [fleetRes, vehicleRes, kycRes, bankRes, verification] = await Promise.all([
       this.db
         .query(
           `SELECT f.fleet_name, f.fleet_code
@@ -12549,8 +12549,17 @@ export class DriverService {
             .catch(() => ({ rows: [] })),
       this.db
         .query(
-          `SELECT certificate_number, verification_method, verification_status, pvc_expiry_date
-           FROM driver_background_verifications
+          `SELECT pan_number, aadhaar_number, dl_number
+           FROM driver_profiles
+           WHERE user_id = $1
+           LIMIT 1`,
+          [userId],
+        )
+        .catch(() => ({ rows: [] })),
+      this.db
+        .query(
+          `SELECT masked_account_number, account_number, ifsc_code, verification_status
+           FROM driver_bank_accounts
            WHERE user_id = $1
            ORDER BY created_at DESC
            LIMIT 1`,
@@ -12561,8 +12570,16 @@ export class DriverService {
     ]);
 
     const vehicleRow = vehicleRes.rows[0] || null;
-    const bgRow = bgRes.rows[0] || null;
+    const kycRow = kycRes.rows[0] || null;
+    const bankRow = bankRes.rows[0] || null;
     const fleetRow = fleetRes.rows[0] || null;
+    const rawAadhaar = String(kycRow?.aadhaar_number || '').replace(/\D/g, '');
+    const maskedAadhaar =
+      rawAadhaar.length >= 4 ? `•••• •••• ${rawAadhaar.slice(-4)}` : null;
+    const rawAcc = String(bankRow?.account_number || '');
+    const maskedAccountNumber =
+      bankRow?.masked_account_number ||
+      (rawAcc.length >= 4 ? `•••• •••• ${rawAcc.slice(-4)}` : null);
 
     return {
       profile: {
@@ -12591,12 +12608,16 @@ export class DriverService {
             reeferModel: vehicleRow.reefer_model,
           }
         : null,
-      background: bgRow
+      kyc: {
+        panNumber: kycRow?.pan_number || null,
+        maskedAadhaar,
+        dlNumber: kycRow?.dl_number || driver?.license_number || null,
+      },
+      bank: bankRow
         ? {
-            certificateNumber: bgRow.certificate_number,
-            verificationMethod: bgRow.verification_method,
-            verificationStatus: bgRow.verification_status,
-            pvcExpiryDate: bgRow.pvc_expiry_date,
+            maskedAccountNumber,
+            ifscCode: bankRow.ifsc_code || null,
+            verificationStatus: bankRow.verification_status || null,
           }
         : null,
       checklist: verification?.checklist || {},
