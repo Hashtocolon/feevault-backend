@@ -3922,6 +3922,10 @@ export class DriverService {
       b.origin_contact_phone,
       b.destination_contact_name,
       b.destination_contact_phone,
+      b.destination_lat,
+      b.destination_lng,
+      u.last_known_latitude,
+      u.last_known_longitude,
 
       cp.checkpoint_id,
       cp.trip_progress_percent,
@@ -3933,6 +3937,21 @@ export class DriverService {
             OR cp.logged_at >= u.last_ping_at
           )
         THEN cp.checkpoint_name
+        WHEN u.last_location_name IS NOT NULL
+        THEN u.last_location_name
+        WHEN u.last_known_latitude IS NOT NULL
+          AND u.last_known_longitude IS NOT NULL
+          AND b.destination_lat IS NOT NULL
+          AND b.destination_lng IS NOT NULL
+        THEN 'GPS Active · ' || ROUND((
+          6371 * acos(
+            LEAST(1.0, GREATEST(-1.0,
+              cos(radians(u.last_known_latitude::double precision)) * cos(radians(b.destination_lat::double precision)) *
+              cos(radians(b.destination_lng::double precision) - radians(u.last_known_longitude::double precision)) +
+              sin(radians(u.last_known_latitude::double precision)) * sin(radians(b.destination_lat::double precision))
+            ))
+          )
+        )::numeric, 1)::text || ' km to drop'
         ELSE u.last_location_name
       END AS current_location_name,
 
