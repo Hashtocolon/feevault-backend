@@ -6326,7 +6326,7 @@ export class DriverService {
              handover_temps_json = $3::jsonb,
              handover_notes = $4,
              "boltSealCutPhotoUrl" = $5,
-             "cargoConditionPhotoUrls" = $6::jsonb,
+             "cargoConditionPhotoUrls" = $6::text[],
              updated_at = NOW()
          WHERE id = $1`,
         [
@@ -6335,7 +6335,7 @@ export class DriverService {
           JSON.stringify(compartmentHandoverTemps),
           handoverNotes || null,
           boltSealCutPhotoUrl,
-          JSON.stringify(cargoConditionPhotoUrls),
+          cargoConditionPhotoUrls,
         ],
       ).catch(() => {});
 
@@ -6344,14 +6344,14 @@ export class DriverService {
            id, trip_id, trip_ref, bolt_seal_intact, bolt_seal_cut_photo_url,
            cargo_condition_photo_urls, handover_timestamp, status, is_active, created_at, updated_at
          ) VALUES (
-           gen_random_uuid(), $1::uuid, $2, $3, $4, $5::jsonb, $6, 'COMPLETED', true, NOW(), NOW()
+           gen_random_uuid(), $1::uuid, $2, $3, $4, $5::text[], $6, 'COMPLETED', true, NOW(), NOW()
          )`,
         [
           trip.id,
           trip.trip_ref || trip.trip_id || tripId,
           boltSealIntact,
           boltSealCutPhotoUrl,
-          JSON.stringify(cargoConditionPhotoUrls),
+          cargoConditionPhotoUrls,
           handoverTimestamp.toISOString(),
         ],
       ).catch(() => {});
