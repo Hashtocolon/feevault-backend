@@ -77,7 +77,7 @@ export async function notifyMatchingDriversNewBooking(
   try {
     const bkRes = await db.query(
       `SELECT id, booking_ref, vehicle_class, origin_city, destination_city,
-              fare_base_minor, fare_total_minor
+              origin_address, destination_address, fare_base_minor, fare_total_minor
        FROM bookings
        WHERE id = $1
        LIMIT 1`,
@@ -89,8 +89,10 @@ export async function notifyMatchingDriversNewBooking(
     const earningInr = Math.round(
       Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100,
     );
-    const title = 'New Trip Offer';
-    const message = `New load: ${bk.origin_city || 'Pickup'} → ${bk.destination_city || 'Drop'} · ₹${earningInr.toLocaleString('en-IN')}`;
+    const pickupText = bk.origin_address || bk.origin_city || 'Pickup';
+    const dropText = bk.destination_address || bk.destination_city || 'Drop';
+    const title = `New Trip Offer · ₹${earningInr.toLocaleString('en-IN')}`;
+    const message = `${pickupText} → ${dropText}`;
 
     const driversRes = await db.query(
       `SELECT d.user_id, u.fcm_token
