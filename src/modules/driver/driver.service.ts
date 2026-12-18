@@ -4164,19 +4164,19 @@ export class DriverService {
         .catch(() => ({ rows: [] })),
       this.db
         .query(
-          `SELECT event_type, door_status
+          `SELECT event_type
            FROM trip_door_events
            WHERE trip_id = $1 OR trip_id = $2
-           ORDER BY created_at DESC LIMIT 1`,
+           ORDER BY recorded_at DESC LIMIT 1`,
           [trip.trip_ref || tripId, trip.id],
         )
         .catch(() => ({ rows: [] })),
       this.db
         .query(
-          `SELECT chamber_temperature_celsius, temperature_celsius
-           FROM trip_manual_temperature_logs
+          `SELECT manual_temp_c
+           FROM trip_manual_temp_logs
            WHERE trip_id = $1 OR trip_id = $2
-           ORDER BY created_at DESC LIMIT 1`,
+           ORDER BY COALESCE(reading_timestamp, created_at) DESC LIMIT 1`,
           [trip.trip_ref || tripId, trip.id],
         )
         .catch(() => ({ rows: [] })),
@@ -4187,12 +4187,10 @@ export class DriverService {
     const manualRow = manualTempRes.rows[0];
 
     const resolvedDoorStatus = doorRow
-      ? String(doorRow.door_status || doorRow.event_type || 'CLOSED').toUpperCase().includes('OPEN')
+      ? String(doorRow.event_type || 'CLOSED').toUpperCase().includes('OPEN')
         ? 'OPEN'
         : 'CLOSED'
-      : trip.bolt_seal_number || String(trip.trip_status || '').toUpperCase() === 'IN_TRANSIT'
-        ? 'CLOSED'
-        : 'CLOSED';
+      : 'CLOSED';
 
     const resolvedIotStatus = pcRow?.is_reading_source_iot
       ? 'ONLINE'
@@ -4201,7 +4199,7 @@ export class DriverService {
         : 'ACTIVE';
 
     const dbCurrentTemp =
-      toNumberOrNull(manualRow?.chamber_temperature_celsius ?? manualRow?.temperature_celsius) ??
+      toNumberOrNull(manualRow?.manual_temp_c) ??
       toNumberOrNull(pcRow?.chamber_temperature_celsius) ??
       toNumberOrNull(trip.cargo_intake_temp_c);
 
@@ -13709,11 +13707,10 @@ export class DriverService {
     if (activeRes.rows.length > 0) {
       const active = activeRes.rows[0];
       await this.db.query(
-        `INSERT INTO telematics_snapshots (booking_id, vehicle_id, latitude, longitude, speed_kmph, chamber_temp_c, recorded_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        `INSERT INTO telematics_snapshots (booking_id, latitude, longitude, speed_kmh, chamber_temp_c, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())`,
         [
           active.booking_id,
-          active.assigned_vehicle_id || null,
           lat,
           lng,
           body?.speedKmph != null ? Number(body.speedKmph) : null,
