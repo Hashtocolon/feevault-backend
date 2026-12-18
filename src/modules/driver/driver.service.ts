@@ -2232,7 +2232,7 @@ export class DriverService {
         `INSERT INTO driver_dispatch_offers
            (id, trip_id, trip_ref, booking_id, booking_ref, driver_id, driver_user_id, user_id,
             vehicle_id, fleet_id, status, offer_status, wave_number, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
+         VALUES (gen_random_uuid(), $1::text, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
                  $5::uuid, $6::uuid, 'DECLINED', 'DECLINED', 1, NOW(), NOW())`,
         [
           bk.id,
