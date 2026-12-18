@@ -11421,6 +11421,70 @@ export class DriverService {
       [trip.id],
     ).catch(() => {});
 
+    // 13b. Auto-create trip_settlements row & populate trips.net_payable_minor for Earnings & Monthly Performance
+    try {
+      const bkInfo = await this.db.query(
+        `SELECT t.trip_ref, t.driver_user_id, t.fleet_id,
+                b.origin_city, b.destination_city, b.fare_base_minor,
+                b.fare_reefer_surcharge_minor, b.fare_tolls_minor, b.fare_total_minor,
+                f.owner_user_id AS fleet_owner_user_id
+         FROM public.trips t
+         LEFT JOIN public.bookings b ON b.id = t.booking_id
+         LEFT JOIN public.fleets f ON f.id = t.fleet_id
+         WHERE t.id = $1
+         LIMIT 1`,
+        [trip.id],
+      );
+      const bk = bkInfo.rows[0];
+      if (bk) {
+        const ref = bk.trip_ref || tripId;
+        const baseFreightInr = Math.round(Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100);
+        const reeferInr = Math.round(Number(bk.fare_reefer_surcharge_minor || 0) / 100);
+        const tollsInr = Math.round(Number(bk.fare_tolls_minor || 0) / 100);
+        const netMinor = (baseFreightInr + reeferInr + tollsInr) * 100;
+        const ownerUserId = bk.fleet_owner_user_id || bk.driver_user_id || userId;
+        const routeText = `${bk.origin_city || 'Origin'} → ${bk.destination_city || 'Destination'}`;
+
+        await this.db.query(
+          `UPDATE public.trips
+           SET net_payable_minor = COALESCE(NULLIF(net_payable_minor, 0), $2),
+               net_partner_earning_minor = COALESCE(NULLIF(net_partner_earning_minor, 0), $2),
+               payout_status = COALESCE(payout_status, 'SCHEDULED'),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [trip.id, netMinor],
+        ).catch(() => {});
+
+        const existingSettle = await this.db.query(
+          `SELECT id FROM public.trip_settlements WHERE trip_id = $1 OR trip_id = $2 LIMIT 1`,
+          [ref, String(trip.id)],
+        );
+        if (existingSettle.rowCount === 0) {
+          await this.db.query(
+            `INSERT INTO public.trip_settlements (
+               id, settlement_id, trip_id, driver_user_id, fleet_owner_user_id,
+               route, base_freight_inr, reefer_surcharge_inr, approved_tolls_inr,
+               payout_status, completed_at, created_at, updated_at
+             ) VALUES (
+               gen_random_uuid(), gen_random_uuid(), $1, $2::uuid, $3::uuid,
+               $4, $5, $6, $7,
+               'SCHEDULED', $8, NOW(), NOW()
+             )`,
+            [
+              ref,
+              bk.driver_user_id || userId,
+              ownerUserId,
+              routeText,
+              baseFreightInr,
+              reeferInr,
+              tollsInr,
+              finalSubmitDate,
+            ],
+          );
+        }
+      }
+    } catch {}
+
     const epodPdfUrl =
       trip.epod_pdf_url ||
       `https://cdn.coldroute.in/epods/EPOD-${trip.trip_ref || tripId}-20261125.pdf`;

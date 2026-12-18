@@ -26,7 +26,7 @@ export class StatementsService {
       normalizedRole === 'OWNER_CUM_DRIVER'
     ) {
       return {
-        condition: 'fleet_owner_user_id = $2',
+        condition: '(driver_user_id = $2 OR fleet_owner_user_id = $2)',
         params: [userId],
       };
     }
