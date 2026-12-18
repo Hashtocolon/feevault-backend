@@ -2184,6 +2184,74 @@ export class DriverService {
 
 
   // API 10.1 - Accept Dispatch Job Offer
+  async declineDispatchOffer(
+    userId: string,
+    tripId: string,
+    body?: { declineReason?: string; remarks?: string },
+  ) {
+    const normalizedTripId = (tripId || '').trim();
+    if (!userId || !normalizedTripId) {
+      throw new BadRequestException('Driver authentication and Trip ID are required');
+    }
+
+    const dRes = await this.db.query(
+      `SELECT id, assigned_vehicle_id, fleet_id FROM drivers WHERE user_id = $1 LIMIT 1`,
+      [userId],
+    );
+    const driver = dRes.rows[0];
+    if (!driver) {
+      throw new NotFoundException('Driver profile not found');
+    }
+
+    const bkRes = await this.db.query(
+      `SELECT b.id, b.booking_ref
+       FROM bookings b
+       LEFT JOIN trips t ON t.booking_id = b.id
+       WHERE b.booking_ref = $1 OR b.id::text = $1 OR t.trip_ref = $1 OR t.trip_id = $1
+       LIMIT 1`,
+      [normalizedTripId],
+    );
+    const bk = bkRes.rows[0];
+    if (!bk) {
+      throw new NotFoundException('Trip offer not found');
+    }
+
+    const updated = await this.db.query(
+      `UPDATE driver_dispatch_offers
+       SET status = 'DECLINED',
+           offer_status = 'DECLINED',
+           updated_at = NOW()
+       WHERE booking_id = $1::uuid
+         AND driver_user_id = $2::uuid
+       RETURNING id`,
+      [bk.id, userId],
+    );
+
+    if (updated.rowCount === 0) {
+      await this.db.query(
+        `INSERT INTO driver_dispatch_offers
+           (id, trip_id, trip_ref, booking_id, booking_ref, driver_id, driver_user_id, user_id,
+            vehicle_id, fleet_id, status, offer_status, wave_number, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
+                 $5::uuid, $6::uuid, 'DECLINED', 'DECLINED', 1, NOW(), NOW())`,
+        [
+          bk.id,
+          bk.booking_ref,
+          driver.id,
+          userId,
+          driver.assigned_vehicle_id || null,
+          driver.fleet_id || null,
+        ],
+      );
+    }
+
+    return {
+      tripId: bk.booking_ref,
+      status: 'DECLINED',
+      reason: body?.declineReason || 'OTHER',
+    };
+  }
+
   async acceptDispatchOffer(
     userId: string,
     tripId: string,
@@ -13385,6 +13453,13 @@ export class DriverService {
          AND NOT (
            t.driver_user_id = $2
            AND UPPER(COALESCE(t.status, '')) IN ('DECLINED', 'OFFER_DECLINED')
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM driver_dispatch_offers o
+           WHERE o.booking_id = b.id
+             AND o.driver_user_id = $2
+             AND UPPER(COALESCE(o.status, '')) IN ('DECLINED', 'OFFER_DECLINED')
          )
        ORDER BY b.created_at DESC
        LIMIT 10`,

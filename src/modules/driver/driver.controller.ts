@@ -941,6 +941,22 @@ export class DriverController {
     };
   }
 
+  @Post('trips/:tripId/decline')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async declineDispatchOffer(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Body() body: { declineReason?: string; remarks?: string },
+  ) {
+    const data = await this.driverService.declineDispatchOffer(userId, tripId, body);
+    return {
+      success: true,
+      message: `Offer ${data.tripId} declined.`,
+      data,
+    };
+  }
+
   // API 19.1 - Submit Shipper Sign-Off & Handover
   @Post('trips/:tripId/pickup/signoff')
   @UseGuards(JwtAuthGuard)
