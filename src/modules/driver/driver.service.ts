@@ -297,6 +297,7 @@ export class DriverService {
     try {
       const activeRes = await this.db.query(
         `SELECT t.id, t.trip_ref, t.status, t.compartment_layout_status,
+                COALESCE(t.is_multi_compartment, FALSE) AS is_multi_compartment,
                 b.origin_city, b.destination_city, b.origin_address, b.destination_address, b.status AS booking_status
          FROM trips t
          LEFT JOIN bookings b ON b.id = t.booking_id
@@ -336,7 +337,7 @@ export class DriverService {
             ),
           ]);
           if (pcRes.rows[0]?.precooling_status === 'PASSED') {
-            nextStep = 'COMPARTMENT_LAYOUT';
+            nextStep = at.is_multi_compartment ? 'COMPARTMENT_LAYOUT' : 'PICKUP_ARRIVAL';
           } else if (ptRes.rows[0]?.checklist_status === 'PASSED') {
             nextStep = 'REEFER_PRECOOLING';
           }

@@ -65,22 +65,48 @@ export class PickupArrivalService {
         }
       }
 
-      // Verify compartment layout has been confirmed.
-      const layout = await client.query(
-        `SELECT id, layout_status
-         FROM trip_compartment_layouts
-         WHERE trip_id = $1
-           AND driver_user_id = $2`,
-        [tripId, driverUserId],
+      // Verify pre-cooling (or compartment layout if multi-compartment) has been confirmed.
+      const multiCheck = await client.query(
+        `SELECT COALESCE(is_multi_compartment, FALSE) AS is_multi
+         FROM trips
+         WHERE (trip_ref = $1 OR trip_id = $1)
+         LIMIT 1`,
+        [tripId],
       );
+      const isMultiCompartment = Boolean(multiCheck.rows[0]?.is_multi);
 
-      if (
-        !layout.rows.length ||
-        layout.rows[0].layout_status !== 'CONFIRMED'
-      ) {
-        throw new BadRequestException(
-          'Confirm the compartment layout before recording pickup arrival',
+      if (isMultiCompartment) {
+        const layout = await client.query(
+          `SELECT id, layout_status
+           FROM trip_compartment_layouts
+           WHERE trip_id = $1
+             AND driver_user_id = $2`,
+          [tripId, driverUserId],
         );
+        if (
+          !layout.rows.length ||
+          layout.rows[0].layout_status !== 'CONFIRMED'
+        ) {
+          throw new BadRequestException(
+            'Confirm the compartment layout before recording pickup arrival',
+          );
+        }
+      } else {
+        const precool = await client.query(
+          `SELECT id, precooling_status
+           FROM trip_precooling
+           WHERE trip_id = $1
+             AND driver_user_id = $2`,
+          [tripId, driverUserId],
+        );
+        if (
+          !precool.rows.length ||
+          precool.rows[0].precooling_status !== 'PASSED'
+        ) {
+          throw new BadRequestException(
+            'Complete pre-cooling verification before recording pickup arrival',
+          );
+        }
       }
 
       // Validate device timestamp.

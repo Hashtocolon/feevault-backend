@@ -47,7 +47,7 @@ export class PickupArrivalController {
   ) {
     if (
       photo &&
-      !['image/jpeg', 'image/png', 'image/webp'].includes(photo.mimetype)
+      !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(photo.mimetype)
     ) {
       throw new BadRequestException(
         'Only JPEG, PNG and WEBP images are allowed',
