@@ -13268,11 +13268,19 @@ export class DriverService {
 
   async getPendingOffers(userId: string) {
     const dRes = await this.db.query(
-      `SELECT id, duty_status, assigned_vehicle_id FROM drivers WHERE user_id = $1 LIMIT 1`,
+      `SELECT d.id, d.duty_status, d.assigned_vehicle_id, v.vehicle_class
+       FROM drivers d
+       LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.user_id = $1
+       LIMIT 1`,
       [userId],
     );
     const driver = dRes.rows[0];
-    if (!driver) return { offers: [] };
+    if (!driver || String(driver.duty_status || '').toUpperCase() !== 'ONLINE') {
+      return { offers: [] };
+    }
+
+    const driverVehicleClass: string | null = driver.vehicle_class || null;
 
     const res = await this.db.query(
       `SELECT
@@ -13290,19 +13298,39 @@ export class DriverService {
          b.total_distance_km,
          b.target_setpoint_c,
          b.vehicle_class,
+         b.temp_band AS cargo_category,
+         ROUND(
+           COALESCE(
+             t.net_payable_minor,
+             t.net_partner_earning_minor,
+             b.fare_base_minor,
+             b.fare_total_minor,
+             0
+           ) / 100.0
+         )::int AS net_partner_earning,
          COALESCE(b.pickup_window_start, b.pickup_date::timestamp) AS scheduled_pickup_at,
          b.pickup_window_start,
          b.pickup_window_end,
          b.created_at,
-         GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '2 minutes') - NOW()))::int) AS expires_in_seconds
+         GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '5 minutes') - NOW()))::int) AS expires_in_seconds
        FROM bookings b
        LEFT JOIN LATERAL (
-         SELECT trip_ref, offer_expires_at, status FROM trips WHERE booking_id = b.id ORDER BY created_at DESC LIMIT 1
+         SELECT trip_ref, offer_expires_at, status, driver_user_id, net_payable_minor, net_partner_earning_minor
+         FROM trips
+         WHERE booking_id = b.id
+         ORDER BY created_at DESC
+         LIMIT 1
        ) t ON TRUE
        WHERE b.status IN ('searching', 'escalated_to_ops')
          AND b.assigned_driver_id IS NULL
+         AND ($1::text IS NULL OR LOWER(COALESCE(b.vehicle_class, '')) = LOWER($1))
+         AND NOT (
+           t.driver_user_id = $2
+           AND UPPER(COALESCE(t.status, '')) IN ('DECLINED', 'OFFER_DECLINED')
+         )
        ORDER BY b.created_at DESC
        LIMIT 10`,
+      [driverVehicleClass, userId],
     );
 
     return { offers: res.rows };
