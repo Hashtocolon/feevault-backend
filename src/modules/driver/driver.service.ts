@@ -296,21 +296,57 @@ export class DriverService {
     let activeTrip: any = null;
     try {
       const activeRes = await this.db.query(
-        `SELECT t.id, t.trip_ref, t.status, b.origin_city, b.destination_city
+        `SELECT t.id, t.trip_ref, t.status, t.compartment_layout_status,
+                b.origin_city, b.destination_city, b.status AS booking_status
          FROM trips t
          LEFT JOIN bookings b ON b.id = t.booking_id
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
          WHERE (t.driver_user_id = $1 OR d.user_id = $1)
-           AND UPPER(COALESCE(t.status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'EXPIRED', '')
+           AND UPPER(COALESCE(t.status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'EXPIRED', 'OFFERED', '')
          ORDER BY t.updated_at DESC
          LIMIT 1`,
         [userId],
       );
       const at = activeRes.rows[0];
       if (at) {
+        const ref = at.trip_ref || String(at.id);
+        let nextStep = 'PRE_TRIP_INSPECTION';
+        const bs = String(at.booking_status || '').toLowerCase();
+        const ts = String(at.status || '').toUpperCase();
+
+        if (ts === 'IN_TRANSIT' || bs === 'in_transit' || bs === 'at_checkpoint') {
+          nextStep = 'IN_TRANSIT_TRACKING';
+        } else if (ts === 'AT_DELIVERY' || bs === 'at_delivery') {
+          nextStep = 'DELIVERY_HANDOVER';
+        } else if (ts === 'LOADING' || bs === 'loading') {
+          nextStep = 'LOADING_AND_SIGNOFF';
+        } else if (ts === 'AT_PICKUP' || bs === 'at_pickup') {
+          nextStep = 'PICKUP_ARRIVAL';
+        } else if (String(at.compartment_layout_status || '').toUpperCase() === 'COMPLETED') {
+          nextStep = 'PICKUP_ARRIVAL';
+        } else {
+          const [ptRes, pcRes] = await Promise.all([
+            this.db.query(
+              `SELECT checklist_status FROM pretrip_inspections WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`,
+              [ref],
+            ),
+            this.db.query(
+              `SELECT precooling_status FROM trip_precooling WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`,
+              [ref],
+            ),
+          ]);
+          if (pcRes.rows[0]?.precooling_status === 'PASSED') {
+            nextStep = 'COMPARTMENT_LAYOUT';
+          } else if (ptRes.rows[0]?.checklist_status === 'PASSED') {
+            nextStep = 'REEFER_PRECOOLING';
+          }
+        }
+
         activeTrip = {
-          tripId: at.trip_ref || String(at.id),
+          tripId: ref,
+          tripStatus: at.status,
           status: at.status,
+          nextStep,
           pickupCity: at.origin_city || null,
           dropCity: at.destination_city || null,
         };
