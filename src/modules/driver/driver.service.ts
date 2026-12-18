@@ -13325,10 +13325,10 @@ export class DriverService {
          b.target_setpoint_c,
          b.sla_min_temp_c,
          b.sla_max_temp_c,
-         b.temp_band,
-         UPPER(COALESCE(b.temp_band, '')) AS cooling_mode,
+         b.temp_band::text AS temp_band,
+         UPPER(COALESCE(b.temp_band::text, '')) AS cooling_mode,
          b.vehicle_class,
-         COALESCE(cl.cargo_category, b.temp_band) AS cargo_category,
+         COALESCE(cl.cargo_category, b.temp_band::text) AS cargo_category,
          cl.total_weight_kg,
          cl.packaging,
          ROUND(
