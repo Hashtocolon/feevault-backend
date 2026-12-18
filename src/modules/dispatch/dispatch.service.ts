@@ -327,6 +327,7 @@ export class DispatchService {
            SELECT 1 FROM driver_dispatch_offers prev
            WHERE prev.booking_id = $4::uuid
              AND prev.driver_user_id = d.user_id
+             AND UPPER(COALESCE(prev.status, '')) = 'DECLINED'
          )
          AND NOT EXISTS (
            SELECT 1 FROM driver_dispatch_offers active_o
@@ -343,6 +344,15 @@ export class DispatchService {
 
     const targetDriver = driverRes.rows[0] || null;
     const eligible = targetDriver ? 1 : 0;
+
+    await this.db.query(
+      `UPDATE bookings SET updated_at = NOW() WHERE id = $1`,
+      [bookingId],
+    );
+
+    if (targetDriver) {
+      notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
+    }
 
     await this.db.query(
       `UPDATE booking_dispatch_waves

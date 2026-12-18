@@ -13344,8 +13344,26 @@ export class DriverService {
          b.pickup_window_start,
          b.pickup_window_end,
          b.created_at,
-         GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '5 minutes') - NOW()))::int) AS expires_in_seconds
+       GREATEST(
+         0,
+         EXTRACT(
+           EPOCH FROM (
+             COALESCE(
+               w.wave_expires_at,
+               t.offer_expires_at,
+               GREATEST(b.updated_at, b.created_at) + INTERVAL '5 minutes'
+             ) - NOW()
+           )
+         )::int
+       ) AS expires_in_seconds
        FROM bookings b
+       LEFT JOIN LATERAL (
+         SELECT wave_expires_at
+         FROM booking_dispatch_waves
+         WHERE booking_id = b.id
+         ORDER BY created_at DESC
+         LIMIT 1
+       ) w ON TRUE
        LEFT JOIN LATERAL (
          SELECT
            ROUND(COALESCE(SUM(weight_kg), 0))::int AS total_weight_kg,
