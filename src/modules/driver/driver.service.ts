@@ -13268,9 +13268,11 @@ export class DriverService {
 
   async getPendingOffers(userId: string) {
     const dRes = await this.db.query(
-      `SELECT d.id, d.duty_status, d.assigned_vehicle_id, v.vehicle_class
+      `SELECT d.id, d.duty_status, d.assigned_vehicle_id, v.vehicle_class,
+              u.last_known_latitude, u.last_known_longitude
        FROM drivers d
        LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       LEFT JOIN users u ON u.id = d.user_id
        WHERE d.user_id = $1
        LIMIT 1`,
       [userId],
@@ -13281,6 +13283,14 @@ export class DriverService {
     }
 
     const driverVehicleClass: string | null = driver.vehicle_class || null;
+    const dLat =
+      driver.last_known_latitude !== null && driver.last_known_latitude !== undefined
+        ? Number(driver.last_known_latitude)
+        : null;
+    const dLng =
+      driver.last_known_longitude !== null && driver.last_known_longitude !== undefined
+        ? Number(driver.last_known_longitude)
+        : null;
 
     const res = await this.db.query(
       `SELECT
@@ -13296,6 +13306,22 @@ export class DriverService {
          b.destination_lat,
          b.destination_lng,
          b.total_distance_km,
+         CASE
+           WHEN $3::double precision IS NOT NULL
+            AND $4::double precision IS NOT NULL
+            AND b.origin_lat IS NOT NULL
+            AND b.origin_lng IS NOT NULL
+           THEN ROUND((
+             6371 * acos(
+               LEAST(1.0, GREATEST(-1.0,
+                 cos(radians($3)) * cos(radians(b.origin_lat::double precision)) *
+                 cos(radians(b.origin_lng::double precision) - radians($4)) +
+                 sin(radians($3)) * sin(radians(b.origin_lat::double precision))
+               ))
+             )
+           )::numeric, 1)::double precision
+           ELSE 0
+         END AS deadhead_distance_km,
          b.target_setpoint_c,
          b.sla_min_temp_c,
          b.sla_max_temp_c,
@@ -13344,7 +13370,7 @@ export class DriverService {
          )
        ORDER BY b.created_at DESC
        LIMIT 10`,
-      [driverVehicleClass, userId],
+      [driverVehicleClass, userId, dLat, dLng],
     );
 
     return { offers: res.rows };

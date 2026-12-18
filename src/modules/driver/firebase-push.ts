@@ -65,3 +65,62 @@ export async function sendDriverFcmPush(
     return false;
   }
 }
+
+export async function notifyMatchingDriversNewBooking(
+  db: any,
+  bookingId: string,
+): Promise<void> {
+  try {
+    const bkRes = await db.query(
+      `SELECT id, booking_ref, vehicle_class, origin_city, destination_city,
+              fare_base_minor, fare_total_minor
+       FROM bookings
+       WHERE id = $1
+       LIMIT 1`,
+      [bookingId],
+    );
+    const bk = bkRes.rows[0];
+    if (!bk) return;
+
+    const earningInr = Math.round(
+      Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100,
+    );
+    const title = 'New Trip Offer';
+    const message = `New load: ${bk.origin_city || 'Pickup'} → ${bk.destination_city || 'Drop'} · ₹${earningInr.toLocaleString('en-IN')}`;
+    const dedupeKey = `NEW_OFFER_${bk.id}`;
+
+    const driversRes = await db.query(
+      `SELECT d.user_id, u.fcm_token
+       FROM drivers d
+       JOIN users u ON u.id = d.user_id
+       LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
+         AND d.is_active IS DISTINCT FROM FALSE
+         AND ($1::text IS NULL OR v.vehicle_class IS NULL OR LOWER(v.vehicle_class) = LOWER($1))`,
+      [bk.vehicle_class || null],
+    );
+
+    for (const row of driversRes.rows) {
+      const ins = await db
+        .query(
+          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
+           VALUES ($1, 'TRIPS', $2, $3, $4, $5)
+           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+           RETURNING id`,
+          [row.user_id, title, message, bk.booking_ref, dedupeKey],
+        )
+        .catch(() => ({ rowCount: 0 }));
+
+      if ((ins?.rowCount ?? 0) > 0 && row.fcm_token) {
+        sendDriverFcmPush(row.fcm_token, {
+          title,
+          body: message,
+          category: 'TRIPS',
+          tripId: bk.booking_ref,
+        }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn('[FCM] notifyMatchingDriversNewBooking error:', (err as Error)?.message);
+  }
+}

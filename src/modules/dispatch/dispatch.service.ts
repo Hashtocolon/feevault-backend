@@ -20,6 +20,7 @@ import {
   takeWhile,
 } from 'rxjs';
 import { DatabaseService } from '../../database/database.service';
+import { notifyMatchingDriversNewBooking } from '../driver/firebase-push';
 import * as crypto from 'crypto';
 
 const WAVE_SECONDS = 120;
@@ -69,7 +70,7 @@ export class DispatchService {
        FROM drivers d
        JOIN vehicles v ON v.id = d.assigned_vehicle_id
        WHERE d.is_active = true
-         AND d.duty_status = 'online'
+         AND UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND v.is_active = true
          AND v.vehicle_class = $1
          AND v.min_temp_c <= $2
@@ -100,6 +101,7 @@ export class DispatchService {
     );
 
     if (targetDriver) {
+      notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
       const fareInr = Math.round(Number(b.fare_total_minor || 0) / 100);
       await this.db.query(
         `INSERT INTO driver_dispatch_offers
@@ -316,7 +318,7 @@ export class DispatchService {
        FROM drivers d
        JOIN vehicles v ON v.id = d.assigned_vehicle_id
        WHERE d.is_active = true
-         AND d.duty_status = 'online'
+         AND UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND v.is_active = true
          AND v.vehicle_class = $1
          AND v.min_temp_c <= $2
@@ -358,6 +360,7 @@ export class DispatchService {
     );
 
     if (targetDriver) {
+      notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
       const fareInr = Math.round(Number(b.fare_total_minor || 0) / 100);
       await this.db.query(
         `INSERT INTO driver_dispatch_offers

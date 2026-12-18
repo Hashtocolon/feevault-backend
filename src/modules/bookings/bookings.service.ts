@@ -4,6 +4,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
+import { notifyMatchingDriversNewBooking } from '../driver/firebase-push';
 import * as crypto from 'crypto';
 
 @Injectable()
@@ -182,9 +183,11 @@ export class BookingsService {
 
     // Check count of eligible online drivers
     const driversRes = await this.db.query(
-      `SELECT COUNT(*) FROM drivers WHERE is_active = TRUE AND duty_status = 'ONLINE'`,
+      `SELECT COUNT(*) FROM drivers WHERE is_active = TRUE AND UPPER(COALESCE(duty_status, '')) = 'ONLINE'`,
     );
     const eligibleDriversCount = parseInt(driversRes.rows[0].count) || 0;
+
+    notifyMatchingDriversNewBooking(this.db, booking.id).catch(() => {});
 
     return {
       bookingId: booking.id,
