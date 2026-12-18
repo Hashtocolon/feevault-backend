@@ -297,7 +297,7 @@ export class DriverService {
     try {
       const activeRes = await this.db.query(
         `SELECT t.id, t.trip_ref, t.status, t.compartment_layout_status,
-                b.origin_city, b.destination_city, b.status AS booking_status
+                b.origin_city, b.destination_city, b.origin_address, b.destination_address, b.status AS booking_status
          FROM trips t
          LEFT JOIN bookings b ON b.id = t.booking_id
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
@@ -349,6 +349,8 @@ export class DriverService {
           nextStep,
           pickupCity: at.origin_city || null,
           dropCity: at.destination_city || null,
+          pickupAddress: at.origin_address || at.origin_city || null,
+          dropAddress: at.destination_address || at.destination_city || null,
         };
       }
     } catch {}
