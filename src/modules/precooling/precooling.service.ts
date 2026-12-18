@@ -102,6 +102,14 @@ export class PrecoolingService {
       );
 
       if (existing.rows.length) {
+        if (existing.rows[0].precooling_status === 'PASSED') {
+          await client.query('COMMIT');
+          return {
+            tripId,
+            preCoolingStatus: 'PASSED',
+            nextStep: 'COMPARTMENT_LAYOUT',
+          };
+        }
         throw new BadRequestException(
           'Pre-cooling status has already been submitted for this trip',
         );
