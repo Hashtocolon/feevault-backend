@@ -13297,8 +13297,14 @@ export class DriverService {
          b.destination_lng,
          b.total_distance_km,
          b.target_setpoint_c,
+         b.sla_min_temp_c,
+         b.sla_max_temp_c,
+         b.temp_band,
+         UPPER(COALESCE(b.temp_band, '')) AS cooling_mode,
          b.vehicle_class,
-         b.temp_band AS cargo_category,
+         COALESCE(cl.cargo_category, b.temp_band) AS cargo_category,
+         cl.total_weight_kg,
+         cl.packaging,
          ROUND(
            COALESCE(
              t.net_payable_minor,
@@ -13314,6 +13320,14 @@ export class DriverService {
          b.created_at,
          GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(t.offer_expires_at, b.created_at + INTERVAL '5 minutes') - NOW()))::int) AS expires_in_seconds
        FROM bookings b
+       LEFT JOIN LATERAL (
+         SELECT
+           ROUND(COALESCE(SUM(weight_kg), 0))::int AS total_weight_kg,
+           COALESCE(NULLIF(MAX(description), ''), MAX(category)) AS cargo_category,
+           MAX(packaging_type) AS packaging
+         FROM cargo_lines
+         WHERE booking_id = b.id
+       ) cl ON TRUE
        LEFT JOIN LATERAL (
          SELECT trip_ref, offer_expires_at, status, driver_user_id, net_payable_minor, net_partner_earning_minor
          FROM trips
