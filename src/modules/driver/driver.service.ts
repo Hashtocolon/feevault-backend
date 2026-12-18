@@ -13449,6 +13449,11 @@ export class DriverService {
        ) t ON TRUE
        WHERE b.status IN ('searching', 'escalated_to_ops')
          AND b.assigned_driver_id IS NULL
+         AND COALESCE(
+           w.wave_expires_at,
+           t.offer_expires_at,
+           GREATEST(b.updated_at, b.created_at) + INTERVAL '5 minutes'
+         ) > NOW()
          AND ($1::text IS NULL OR LOWER(COALESCE(b.vehicle_class, '')) = LOWER($1))
          AND NOT (
            t.driver_user_id = $2
