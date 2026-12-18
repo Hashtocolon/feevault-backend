@@ -3923,8 +3923,14 @@ export class DriverService {
       b.origin_contact_phone,
       b.destination_contact_name,
       b.destination_contact_phone,
+      b.origin_lat,
+      b.origin_lng,
+      b.origin_address,
+      b.origin_city,
       b.destination_lat,
       b.destination_lng,
+      b.destination_address,
+      b.destination_city,
       b.temp_band::text AS temp_band,
       b.sla_min_temp_c,
       b.sla_max_temp_c,
@@ -4495,6 +4501,15 @@ export class DriverService {
 
         updatedAt:
           trip.current_location_updated_at || null,
+      },
+
+      route: {
+        pickupLat: toNumberOrNull(trip.origin_lat),
+        pickupLng: toNumberOrNull(trip.origin_lng),
+        pickupAddress: trip.origin_address || trip.origin_city || null,
+        dropLat: toNumberOrNull(trip.destination_lat),
+        dropLng: toNumberOrNull(trip.destination_lng),
+        dropAddress: trip.destination_address || trip.destination_city || null,
       },
 
       estimatedArrivalTimestamp:
