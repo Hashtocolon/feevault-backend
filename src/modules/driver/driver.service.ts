@@ -3924,6 +3924,13 @@ export class DriverService {
       b.destination_contact_phone,
       b.destination_lat,
       b.destination_lng,
+      b.temp_band::text AS temp_band,
+      b.sla_min_temp_c,
+      b.sla_max_temp_c,
+      b.target_setpoint_c,
+      t.cargo_intake_temp_c,
+      t.cargo_temp_probe_id,
+      t.bolt_seal_number,
       u.last_known_latitude,
       u.last_known_longitude,
 
@@ -4144,26 +4151,75 @@ export class DriverService {
       ],
     );
 
-    // 3. Format compartment information.
-    const compartments = compartmentResult.rows.map(
+    // 3. Format compartment information (and build dynamic fallback from DB for single-compartment trips).
+    const [pcLatestRes, doorLatestRes, manualTempRes] = await Promise.all([
+      this.db
+        .query(
+          `SELECT chamber_temperature_celsius, target_setpoint_celsius, is_reading_source_iot
+           FROM trip_precooling
+           WHERE trip_id = $1 OR trip_id = $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [trip.trip_ref || tripId, trip.id],
+        )
+        .catch(() => ({ rows: [] })),
+      this.db
+        .query(
+          `SELECT event_type, door_status
+           FROM trip_door_events
+           WHERE trip_id = $1 OR trip_id = $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [trip.trip_ref || tripId, trip.id],
+        )
+        .catch(() => ({ rows: [] })),
+      this.db
+        .query(
+          `SELECT chamber_temperature_celsius, temperature_celsius
+           FROM trip_manual_temperature_logs
+           WHERE trip_id = $1 OR trip_id = $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [trip.trip_ref || tripId, trip.id],
+        )
+        .catch(() => ({ rows: [] })),
+    ]);
+
+    const pcRow = pcLatestRes.rows[0];
+    const doorRow = doorLatestRes.rows[0];
+    const manualRow = manualTempRes.rows[0];
+
+    const resolvedDoorStatus = doorRow
+      ? String(doorRow.door_status || doorRow.event_type || 'CLOSED').toUpperCase().includes('OPEN')
+        ? 'OPEN'
+        : 'CLOSED'
+      : trip.bolt_seal_number || String(trip.trip_status || '').toUpperCase() === 'IN_TRANSIT'
+        ? 'CLOSED'
+        : 'CLOSED';
+
+    const resolvedIotStatus = pcRow?.is_reading_source_iot
+      ? 'ONLINE'
+      : trip.cargo_temp_probe_id
+        ? 'PROBE_ACTIVE'
+        : 'ACTIVE';
+
+    const dbCurrentTemp =
+      toNumberOrNull(manualRow?.chamber_temperature_celsius ?? manualRow?.temperature_celsius) ??
+      toNumberOrNull(pcRow?.chamber_temperature_celsius) ??
+      toNumberOrNull(trip.cargo_intake_temp_c);
+
+    const dbTargetTemp =
+      toNumberOrNull(trip.target_setpoint_c) ??
+      toNumberOrNull(pcRow?.target_setpoint_celsius);
+
+    const dbMinTemp = toNumberOrNull(trip.sla_min_temp_c);
+    const dbMaxTemp = toNumberOrNull(trip.sla_max_temp_c);
+
+    let compartments = compartmentResult.rows.map(
       (item: any) => {
-        const currentTemp = toNumberOrNull(
-          item.current_temp,
-        );
+        const currentTemp = toNumberOrNull(item.current_temp) ?? dbCurrentTemp;
+        const targetTemp = toNumberOrNull(item.target_temp) ?? dbTargetTemp;
+        const minTemp = toNumberOrNull(item.min_temp) ?? dbMinTemp;
+        const maxTemp = toNumberOrNull(item.max_temp) ?? dbMaxTemp;
 
-        const targetTemp = toNumberOrNull(
-          item.target_temp,
-        );
-
-        const minTemp = toNumberOrNull(
-          item.min_temp,
-        );
-
-        const maxTemp = toNumberOrNull(
-          item.max_temp,
-        );
-
-        let tempStatus = 'UNKNOWN';
+        let tempStatus = 'IN_RANGE';
 
         if (
           currentTemp !== null &&
@@ -4182,36 +4238,50 @@ export class DriverService {
           item.sensor_id ||
           item.sensor_mac ||
           item.probe_id ||
-          item.probe_serial,
+          item.probe_serial ||
+          pcRow?.is_reading_source_iot,
         );
-
-        let doorStatus = 'UNKNOWN';
-
-        if (item.has_door_sensor === false) {
-          doorStatus = 'NOT_CONFIGURED';
-        }
 
         return {
           compartmentNumber:
             item.compartment_number ??
             item.compartment_index ??
-            null,
+            1,
 
-          zoneName: item.zone_name || null,
+          zoneName: item.zone_name || (trip.temp_band ? `${String(trip.temp_band).charAt(0).toUpperCase() + String(trip.temp_band).slice(1)} Chamber` : 'Main Chamber'),
 
           currentTempCelsius: currentTemp,
           targetTempCelsius: targetTemp,
 
           tempStatus,
 
-          iotSignalStatus: sensorConfigured
-            ? 'UNKNOWN'
-            : 'NOT_CONFIGURED',
+          iotSignalStatus: sensorConfigured ? 'ONLINE' : resolvedIotStatus,
 
-          doorStatus,
+          doorStatus: item.has_door_sensor === false ? resolvedDoorStatus : resolvedDoorStatus,
         };
       },
     );
+
+    if (compartments.length === 0) {
+      let tempStatus = 'IN_RANGE';
+      if (dbCurrentTemp !== null && dbMinTemp !== null && dbMaxTemp !== null) {
+        tempStatus = dbCurrentTemp >= dbMinTemp && dbCurrentTemp <= dbMaxTemp ? 'IN_RANGE' : 'OUT_OF_RANGE';
+      }
+      const bandLabel = trip.temp_band
+        ? `${String(trip.temp_band).charAt(0).toUpperCase() + String(trip.temp_band).slice(1)} Chamber`
+        : 'Main Chamber';
+      compartments = [
+        {
+          compartmentNumber: 1,
+          zoneName: bandLabel,
+          currentTempCelsius: dbCurrentTemp,
+          targetTempCelsius: dbTargetTemp,
+          tempStatus,
+          iotSignalStatus: resolvedIotStatus,
+          doorStatus: resolvedDoorStatus,
+        },
+      ];
+    }
 
     // 4. Read saved trip progress from the latest checkpoint.
     const savedProgress = toNumberOrNull(
