@@ -4166,7 +4166,7 @@ export class DriverService {
         .query(
           `SELECT event_type
            FROM trip_door_events
-           WHERE trip_id = $1 OR trip_id = $2
+           WHERE trip_id::text = $1 OR trip_id::text = $2
            ORDER BY recorded_at DESC LIMIT 1`,
           [trip.trip_ref || tripId, trip.id],
         )
@@ -4175,7 +4175,7 @@ export class DriverService {
         .query(
           `SELECT manual_temp_c
            FROM trip_manual_temp_logs
-           WHERE trip_id = $1 OR trip_id = $2
+           WHERE trip_id::text = $1 OR trip_id::text = $2
            ORDER BY COALESCE(reading_timestamp, created_at) DESC LIMIT 1`,
           [trip.trip_ref || tripId, trip.id],
         )
