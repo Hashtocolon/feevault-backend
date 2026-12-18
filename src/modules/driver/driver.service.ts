@@ -3907,6 +3907,7 @@ export class DriverService {
       t.id::text AS id,
       t.trip_ref,
       t.trip_id,
+      t.booking_id,
       t.status AS trip_status,
       t.pickup_status,
       t.loading_status,
@@ -4152,7 +4153,7 @@ export class DriverService {
     );
 
     // 3. Format compartment information (and build dynamic fallback from DB for single-compartment trips).
-    const [pcLatestRes, doorLatestRes, manualTempRes] = await Promise.all([
+    const [pcLatestRes, doorLatestRes, manualTempRes, telematicsTempRes] = await Promise.all([
       this.db
         .query(
           `SELECT chamber_temperature_celsius, target_setpoint_celsius, is_reading_source_iot
@@ -4180,11 +4181,23 @@ export class DriverService {
           [trip.trip_ref || tripId, trip.id],
         )
         .catch(() => ({ rows: [] })),
+      trip.booking_id
+        ? this.db
+            .query(
+              `SELECT chamber_temp_c
+               FROM telematics_snapshots
+               WHERE booking_id = $1 AND chamber_temp_c IS NOT NULL
+               ORDER BY recorded_at DESC LIMIT 1`,
+              [trip.booking_id],
+            )
+            .catch(() => ({ rows: [] }))
+        : Promise.resolve({ rows: [] }),
     ]);
 
     const pcRow = pcLatestRes.rows[0];
     const doorRow = doorLatestRes.rows[0];
     const manualRow = manualTempRes.rows[0];
+    const telematicsRow = telematicsTempRes.rows[0];
 
     const resolvedDoorStatus = doorRow
       ? String(doorRow.event_type || 'CLOSED').toUpperCase().includes('OPEN')
@@ -4199,6 +4212,7 @@ export class DriverService {
         : 'ACTIVE';
 
     const dbCurrentTemp =
+      toNumberOrNull(telematicsRow?.chamber_temp_c) ??
       toNumberOrNull(manualRow?.manual_temp_c) ??
       toNumberOrNull(pcRow?.chamber_temperature_celsius) ??
       toNumberOrNull(trip.cargo_intake_temp_c);
@@ -9278,6 +9292,7 @@ export class DriverService {
       t.id,
       t.trip_ref,
       t.trip_id,
+      t.booking_id,
       t.delivery_arrival_timestamp,
       t.delivery_outcome,
       t.outcome_selected_timestamp,
@@ -10611,6 +10626,7 @@ export class DriverService {
       t.id,
       t.trip_ref,
       t.trip_id,
+      t.booking_id,
       t.delivery_outcome,
       t.outcome_selected_timestamp,
       t.delivery_arrival_timestamp,
