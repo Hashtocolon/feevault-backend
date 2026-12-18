@@ -5906,9 +5906,11 @@ export class DriverService {
     const trip = tripResult.rows[0];
 
     if (trip.delivery_arrival_timestamp) {
-      throw new BadRequestException(
-        'Delivery arrival has already been recorded for this trip',
-      );
+      return {
+        tripId: trip.trip_ref || trip.trip_id || trip.id,
+        deliveryArrivalTimestamp: trip.delivery_arrival_timestamp,
+        nextStep: 'HANDOVER_EVIDENCE',
+      };
     }
 
     // 6. Save the confirmed arrival information.
