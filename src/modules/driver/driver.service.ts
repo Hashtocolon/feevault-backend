@@ -11413,6 +11413,14 @@ export class DriverService {
       [finalSubmitDate, trip.id],
     );
 
+    await this.db.query(
+      `UPDATE public.bookings
+       SET status = 'delivered',
+           updated_at = NOW()
+       WHERE id = (SELECT booking_id FROM public.trips WHERE id = $1 LIMIT 1)`,
+      [trip.id],
+    ).catch(() => {});
+
     const epodPdfUrl =
       trip.epod_pdf_url ||
       `https://cdn.coldroute.in/epods/EPOD-${trip.trip_ref || tripId}-20261125.pdf`;
