@@ -33,12 +33,15 @@ export async function sendDriverFcmPush(
     body: string;
     category?: string;
     tripId?: string | null;
+    type?: string;
   },
 ): Promise<boolean> {
   const cleanToken = (token || '').trim();
   if (!cleanToken) return false;
   const messaging = getMessaging();
   if (!messaging) return false;
+
+  const isOffer = payload.type === 'TRIP_OFFER';
 
   try {
     await messaging.send({
@@ -48,13 +51,14 @@ export async function sendDriverFcmPush(
         body: payload.body,
       },
       data: {
+        type: payload.type || 'ALERT',
         category: payload.category || 'ALERTS',
         tripId: payload.tripId || '',
       },
       android: {
         priority: 'high',
         notification: {
-          channelId: 'zoopp-live-alerts',
+          channelId: isOffer ? 'zoopp-trip-offers' : 'zoopp-live-alerts',
           sound: 'default',
         },
       },
@@ -87,7 +91,6 @@ export async function notifyMatchingDriversNewBooking(
     );
     const title = 'New Trip Offer';
     const message = `New load: ${bk.origin_city || 'Pickup'} → ${bk.destination_city || 'Drop'} · ₹${earningInr.toLocaleString('en-IN')}`;
-    const dedupeKey = `NEW_OFFER_${bk.id}`;
 
     const driversRes = await db.query(
       `SELECT d.user_id, u.fcm_token
@@ -101,18 +104,9 @@ export async function notifyMatchingDriversNewBooking(
     );
 
     for (const row of driversRes.rows) {
-      const ins = await db
-        .query(
-          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
-           VALUES ($1, 'TRIPS', $2, $3, $4, $5)
-           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-           RETURNING id`,
-          [row.user_id, title, message, bk.booking_ref, dedupeKey],
-        )
-        .catch(() => ({ rowCount: 0 }));
-
-      if ((ins?.rowCount ?? 0) > 0 && row.fcm_token) {
+      if (row.fcm_token) {
         sendDriverFcmPush(row.fcm_token, {
+          type: 'TRIP_OFFER',
           title,
           body: message,
           category: 'TRIPS',
