@@ -11425,8 +11425,8 @@ export class DriverService {
     try {
       const bkInfo = await this.db.query(
         `SELECT t.trip_ref, t.driver_user_id, t.fleet_id,
-                b.origin_city, b.destination_city, b.fare_base_minor,
-                b.fare_reefer_surcharge_minor, b.fare_tolls_minor, b.fare_total_minor,
+                b.origin_city, b.destination_city, b.origin_address, b.destination_address,
+                b.fare_base_minor, b.fare_reefer_surcharge_minor, b.fare_tolls_minor, b.fare_total_minor,
                 f.owner_user_id AS fleet_owner_user_id
          FROM public.trips t
          LEFT JOIN public.bookings b ON b.id = t.booking_id
@@ -11443,7 +11443,7 @@ export class DriverService {
         const tollsInr = Math.round(Number(bk.fare_tolls_minor || 0) / 100);
         const netMinor = (baseFreightInr + reeferInr + tollsInr) * 100;
         const ownerUserId = bk.fleet_owner_user_id || bk.driver_user_id || userId;
-        const routeText = `${bk.origin_city || 'Origin'} → ${bk.destination_city || 'Destination'}`;
+        const routeText = `${bk.origin_address || bk.origin_city || 'Origin'} → ${bk.destination_address || bk.destination_city || 'Destination'}`;
 
         await this.db.query(
           `UPDATE public.trips
