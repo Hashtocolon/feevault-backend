@@ -50,7 +50,7 @@ export class PretripController {
             maxSize: 5 * 1024 * 1024,
           }),
           new FileTypeValidator({
-            fileType: /^image\/(jpeg|png|webp)$/,
+            fileType: /^image\/(jpeg|jpg|png|webp)$/,
           }),
         ],
         fileIsRequired: true,
