@@ -4264,6 +4264,8 @@ export class DriverService {
 
           currentTempCelsius: currentTemp,
           targetTempCelsius: targetTemp,
+          minTempCelsius: minTemp,
+          maxTempCelsius: maxTemp,
 
           tempStatus,
 
@@ -4288,6 +4290,8 @@ export class DriverService {
           zoneName: bandLabel,
           currentTempCelsius: dbCurrentTemp,
           targetTempCelsius: dbTargetTemp,
+          minTempCelsius: dbMinTemp,
+          maxTempCelsius: dbMaxTemp,
           tempStatus,
           iotSignalStatus: resolvedIotStatus,
           doorStatus: resolvedDoorStatus,
