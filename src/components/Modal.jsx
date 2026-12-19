@@ -108,6 +108,7 @@ export default function Modal({ modal }) {
             <div><dt>PAN</dt><dd className="mono">{obj.pan || '—'}</dd></div>
             <div><dt>GSTIN</dt><dd className="mono">{obj.gstin || '—'}</dd></div>
             <div><dt>FSSAI</dt><dd className="mono">{obj.fssai || '—'}</dd></div>
+            <div><dt>City / State</dt><dd>{[obj.city, obj.state].filter(v => v && v !== '—').join(', ') || '—'}</dd></div>
             <div><dt>Pincode</dt><dd className="mono">{obj.pincode || '—'}</dd></div>
             <div style={{ gridColumn: '1 / -1' }}><dt>Full Address</dt><dd>{obj.address || '—'}</dd></div>
           </dl>

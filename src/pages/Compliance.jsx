@@ -135,9 +135,7 @@ export function Customers() {
   return (
     <>
       <PageHeader eyebrow="Accounts / Shippers" title="Customers"
-        description="Live customers registered in Zoopp Customer App.">
-        <Button variant="primary" icon={Plus} onClick={() => openForm('customer')}>Add customer</Button>
-      </PageHeader>
+        description="Live customers registered in Zoopp Customer App." />
       <Stats items={[
         { label: 'Total customers', value: String(rows.length), icon: BadgeCheck, tone: 'blue' },
         { label: 'Business accounts', value: String(businessCount), icon: Wallet, tone: 'violet' },
@@ -150,7 +148,6 @@ export function Customers() {
           { key: 'name', label: 'Customer', render: (r) => (<><b>{r.name}</b><span className="sec">{r.company}</span></>), csv: (r) => `${r.name} (${r.company})` },
           { key: 'type', label: 'Type', render: (r) => <Badge tone={r.typeTone}>{r.type}</Badge> },
           { key: 'phone', label: 'Contact', render: (r) => (<><span className="mono">{r.phone}</span><span className="sec">{r.email}</span></>), csv: (r) => `${r.phone} · ${r.email}` },
-          { key: 'location', label: 'City / State / PIN' },
           { key: 'gstin', label: 'PAN / GSTIN', render: (r) => (<><span className="mono">{r.gstin}</span><span className="sec">{`PAN: ${r.pan}`}</span></>), csv: (r) => `${r.gstin} · PAN ${r.pan}` },
           { key: 'bookings', label: 'Bookings', className: 'id' },
           statusCol('status', 'Status'),
