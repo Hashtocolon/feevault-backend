@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Plus, TrendingUp, Banknote, Percent, Undo2, FileSpreadsheet, Calculator, Check, X } from 'lucide-react';
+import { Download, Plus, TrendingUp, Banknote, Percent, Undo2, FileSpreadsheet, Calculator, Check, X, CreditCard, RefreshCw, Eye } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, Card, PageHeader, Stats, Tabs } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
@@ -181,6 +181,195 @@ export function Expenses() {
             },
           },
         ]} />
+    </>
+  );
+}
+
+/* ───────────────────────── Customer Payments ───────────────────────── */
+
+const fmtDate = (iso) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString('en-IN', {
+      day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+};
+
+export function CustomerPayments() {
+  const { toast } = useApp();
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const data = await adminApi.customerPayments();
+      if (Array.isArray(data)) setPayments(data);
+    } catch (e) {
+      toast(e.message || 'Could not load customer payments');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const paidRows = payments.filter((p) => String(p.paymentStatus).toLowerCase() === 'paid');
+  const pendingRows = payments.filter((p) => !['paid', 'refunded'].includes(String(p.paymentStatus).toLowerCase()));
+  const refundedRows = payments.filter((p) => String(p.paymentStatus).toLowerCase() === 'refunded' || Number(p.refundAmountInr || 0) > 0);
+
+  const totalCollected = paidRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
+  const totalGst = paidRows.reduce((s, r) => s + Number(r.gstInr || 0), 0);
+  const totalPending = pendingRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
+
+  const mapRows = (list) => list.map((r) => ({
+    ...r,
+    id: r.bookingRef,
+    customerCell: r.customerName,
+    methodUpper: String(r.paymentMethod || '—').toUpperCase(),
+    baseDisplay: inr(r.baseFreightInr),
+    extrasDisplay: inr(Number(r.reeferSurchargeInr || 0) + Number(r.tollsInr || 0) + Number(r.otherChargesInr || 0)),
+    gstDisplay: inr(r.gstInr),
+    totalDisplay: inr(r.totalPaidInr),
+    dateDisplay: fmtDate(r.createdAt),
+    statusUpper: String(r.paymentStatus || 'pending').toUpperCase(),
+    tone: r.paymentStatus === 'paid' ? 'green' : r.paymentStatus === 'failed' ? 'red' : 'amber',
+  }));
+
+  const columns = [
+    { key: 'bookingRef', label: 'Booking Ref', className: 'id' },
+    { key: 'invoiceNumber', label: 'Invoice #', className: 'id' },
+    {
+      key: 'customerName',
+      label: 'Customer',
+      render: (r) => (
+        <div>
+          <b>{r.customerName}</b>
+          <div className="muted" style={{ fontSize: 11 }}>{String(r.customerType).toUpperCase()} · {r.customerPhone !== '—' ? r.customerPhone : r.customerEmail}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'vehicleClass',
+      label: 'Vehicle / Model',
+      render: (r) => (
+        <div>
+          <span>{r.vehicleClass}</span>
+          <div className="muted" style={{ fontSize: 11 }}>{String(r.hiringModel).toUpperCase()} · {r.distanceKm} km</div>
+        </div>
+      ),
+    },
+    { key: 'methodUpper', label: 'Method', render: (r) => <Badge tone="blue" plain>{r.methodUpper}</Badge> },
+    { key: 'baseDisplay', label: 'Base Freight', className: 'id' },
+    { key: 'extrasDisplay', label: 'Reefer & Tolls', className: 'id' },
+    { key: 'gstDisplay', label: 'GST (18%)', className: 'id' },
+    { key: 'totalDisplay', label: 'Total Paid', render: (r) => <b className="mono">{r.totalDisplay}</b> },
+    { key: 'statusUpper', label: 'Payment Status', render: (r) => <Badge tone={r.tone}>{r.statusUpper}</Badge> },
+    { key: 'dateDisplay', label: 'Date' },
+    {
+      label: 'Breakup',
+      noExport: true,
+      render: (r) => (
+        <Button size="sm" icon={Eye} onClick={() => setSelected(r)}>View</Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="Finance / Customer Billing"
+        title="Customer payments"
+        description="Complete record of customer booking payments, GST invoices, payment methods, and fare breakdowns."
+      >
+        <Button icon={RefreshCw} onClick={load}>{loading ? 'Refreshing...' : 'Refresh'}</Button>
+      </PageHeader>
+
+      <Stats items={[
+        { label: 'Total collected', value: inr(totalCollected), icon: CreditCard, tone: 'green' },
+        { label: 'Paid bookings', value: String(paidRows.length), icon: Check, tone: 'blue' },
+        { label: 'GST collected (18%)', value: inr(totalGst), icon: Percent, tone: 'violet' },
+        { label: 'Pending / unpaid', value: inr(totalPending), icon: Banknote, tone: 'amber' },
+      ]} />
+
+      <Tabs items={[
+        { id: 'all', label: 'All payments', count: payments.length },
+        { id: 'paid', label: 'Paid', count: paidRows.length },
+        { id: 'pending', label: 'Pending / Unpaid', count: pendingRows.length },
+        { id: 'refunded', label: 'Refunds', count: refundedRows.length },
+      ]}>
+        {(tab) => {
+          const slice = tab === 'paid' ? paidRows : tab === 'pending' ? pendingRows : tab === 'refunded' ? refundedRows : payments;
+          return (
+            <DataTable
+              title="Customer booking payments"
+              rows={mapRows(slice)}
+              exportName={`customer-payments-${tab}.csv`}
+              columns={columns}
+            />
+          );
+        }}
+      </Tabs>
+
+      {selected && (
+        <div className="modal-backdrop" onClick={() => setSelected(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">{selected.invoiceNumber} · {selected.bookingRef}</div>
+                <h3 style={{ margin: '2px 0 0' }}>{selected.customerName}</h3>
+              </div>
+              <button className="icon-btn" onClick={() => setSelected(null)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="modal-body" style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span className="muted">LR Number</span><b>{selected.lrNumber}</b>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span className="muted">Driver</span><b>{selected.driverName}</b>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span className="muted">Payment Method / Status</span>
+                <b>{String(selected.paymentMethod).toUpperCase()} · {String(selected.paymentStatus).toUpperCase()}</b>
+              </div>
+              <hr style={{ border: 0, borderTop: '1px solid var(--border, #e2e8f0)', margin: '4px 0' }} />
+              {Array.isArray(selected.fareLines) && selected.fareLines.length > 0 ? (
+                selected.fareLines.map((ln, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                    <span>{ln.label || ln.code}</span>
+                    <b>{ln.formatted || inr(Number(ln.amountMinor || 0) / 100)}</b>
+                  </div>
+                ))
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Base Freight</span><b>{inr(selected.baseFreightInr)}</b></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Reefer Surcharge</span><b>{inr(selected.reeferSurchargeInr)}</b></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Tolls & Other Charges</span><b>{inr(Number(selected.tollsInr || 0) + Number(selected.otherChargesInr || 0))}</b></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>GST (18%)</span><b>{inr(selected.gstInr)}</b></div>
+                </>
+              )}
+              <hr style={{ border: 0, borderTop: '1px solid var(--border, #e2e8f0)', margin: '4px 0' }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15 }}>
+                <b>Total Paid</b>
+                <b>{inr(selected.totalPaidInr)}</b>
+              </div>
+              {Number(selected.refundAmountInr || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#dc2626' }}>
+                  <span>Refund ({selected.refundStatus || 'processed'})</span>
+                  <b>{inr(selected.refundAmountInr)}</b>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

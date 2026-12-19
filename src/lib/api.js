@@ -65,6 +65,7 @@ export const adminApi = {
   verificationQueue: () => adminFetch('/admin/verification/queue'),
   incidents: () => adminFetch('/admin/incidents'),
   claims: () => adminFetch('/admin/claims'),
+  customerPayments: () => adminFetch('/admin/finance/customer-payments'),
   settlements: () => adminFetch('/admin/finance/settlements'),
   expenses: () => adminFetch('/admin/finance/expenses'),
   updateExpense: (id, body) =>

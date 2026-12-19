@@ -12,13 +12,13 @@ import Modal from './components/Modal.jsx';
 import { Dashboard, Live, Dispatch } from './pages/Operations.jsx';
 import { Customers, Partners } from './pages/Compliance.jsx';
 import { Alerts, Claims } from './pages/Quality.jsx';
-import { Finance, Expenses } from './pages/Finance.jsx';
+import { Finance, Expenses, CustomerPayments } from './pages/Finance.jsx';
 
 const PAGES = {
   dashboard: Dashboard, live: Live, dispatch: Dispatch,
   customers: Customers, partners: Partners,
   alerts: Alerts, claims: Claims,
-  finance: Finance, expenses: Expenses,
+  'customer-payments': CustomerPayments, finance: Finance, expenses: Expenses,
 };
 
 // Page is kept in the URL hash (#/alerts) so refresh and back/forward work.
