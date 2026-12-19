@@ -95,7 +95,27 @@ export default function Modal({ modal }) {
   }
 
   if (modal.type === 'detail') {
-    const t = typeof modal.id === 'object' && modal.id !== null ? modal.id : null;
+    const obj = typeof modal.id === 'object' && modal.id !== null ? modal.id : null;
+    if (obj?.kind === 'customer') {
+      return (
+        <Shell eyebrow="Customer Profile" title={obj.displayName || obj.companyName} onClose={closeModal}
+          footer={<Button variant="primary" onClick={closeModal}>Close</Button>}>
+          <dl className="detail-grid" style={{ margin: 0 }}>
+            <div><dt>Account Type</dt><dd>{obj.accountType || 'BUSINESS'}</dd></div>
+            <div><dt>Company / Brand</dt><dd>{obj.companyName || '—'}</dd></div>
+            <div><dt>Phone</dt><dd className="mono">{obj.phone || '—'}</dd></div>
+            <div><dt>Email</dt><dd>{obj.email || '—'}</dd></div>
+            <div><dt>PAN</dt><dd className="mono">{obj.pan || '—'}</dd></div>
+            <div><dt>GSTIN</dt><dd className="mono">{obj.gstin || '—'}</dd></div>
+            <div><dt>FSSAI</dt><dd className="mono">{obj.fssai || '—'}</dd></div>
+            <div><dt>Pincode</dt><dd className="mono">{obj.pincode || '—'}</dd></div>
+            <div style={{ gridColumn: '1 / -1' }}><dt>Full Address</dt><dd>{obj.address || '—'}</dd></div>
+          </dl>
+        </Shell>
+      );
+    }
+
+    const t = obj;
     const ref = t ? t.tripReference : modal.id;
     return (
       <Shell eyebrow="Live Trip" title={ref} onClose={closeModal}

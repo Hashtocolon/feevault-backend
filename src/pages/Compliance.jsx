@@ -95,7 +95,7 @@ const CUSTOMERS = [
 ];
 
 export function Customers() {
-  const { openForm, openReview } = useApp();
+  const { openForm, openDetail } = useApp();
   const [customers, setCustomers] = useState([]);
 
   useEffect(() => {
@@ -105,51 +105,56 @@ export function Customers() {
   }, []);
 
   const rows = customers.map((c) => {
-    const limit = Number(c.creditLimitInr || 0);
-    const usedAmt = Number(c.utilizedCreditInr || 0);
-    const usedPct = limit > 0 ? Math.min(100, Math.round((usedAmt / limit) * 100)) : 0;
+    const locParts = [c.city, c.state].filter((v) => v && v !== '—').join(', ');
+    const location = c.pincode && c.pincode !== '—'
+      ? `${locParts}${locParts ? ' - ' : ''}${c.pincode}`
+      : locParts || '—';
+
     return {
-      name: c.legalName,
-      gstin: c.gstin || c.phone || '—',
+      id: c.customerId,
+      name: c.displayName || c.legalName || 'Customer',
+      company: c.companyName && c.companyName !== '—' ? c.companyName : 'Individual',
+      type: c.accountType || 'BUSINESS',
+      typeTone: c.accountType === 'INDIVIDUAL' ? 'violet' : 'blue',
+      phone: c.phone || '—',
+      email: c.email || '—',
+      location,
+      pan: c.pan || '—',
+      gstin: c.gstin || '—',
+      bookings: c.totalBookings ?? 0,
       status: c.status || 'ACTIVE',
       tone: c.status === 'VERIFIED' || c.status === 'ACTIVE' ? 'green' : 'amber',
-      limit: `₹${limit.toLocaleString('en-IN')}`,
-      used: usedPct,
-      terms: c.paymentTerms || 'Prepaid',
-      outstanding: `₹${usedAmt.toLocaleString('en-IN')}`,
+      raw: c,
     };
   });
 
+  const businessCount = rows.filter((r) => r.type === 'BUSINESS').length;
+  const individualCount = rows.filter((r) => r.type === 'INDIVIDUAL').length;
+  const totalBookings = rows.reduce((s, r) => s + Number(r.bookings || 0), 0);
+
   return (
     <>
-      <PageHeader eyebrow="Accounts / Shippers" title="Customers & credit"
-        description="Live customer accounts registered in Zoopp Customer App.">
+      <PageHeader eyebrow="Accounts / Shippers" title="Customers"
+        description="Live customers registered in Zoopp Customer App.">
         <Button variant="primary" icon={Plus} onClick={() => openForm('customer')}>Add customer</Button>
       </PageHeader>
       <Stats items={[
-        { label: 'Total customers', value: String(rows.length), icon: BadgeCheck, tone: 'green' },
-        { label: 'Verified', value: String(rows.filter((r) => r.tone === 'green').length), icon: Wallet, tone: 'blue' },
-        { label: 'Pending review', value: String(rows.filter((r) => r.tone !== 'green').length), icon: Hourglass, tone: 'amber' },
-        { label: 'Overdue accounts', value: '0', icon: AlertCircle, tone: 'red' },
+        { label: 'Total customers', value: String(rows.length), icon: BadgeCheck, tone: 'blue' },
+        { label: 'Business accounts', value: String(businessCount), icon: Wallet, tone: 'violet' },
+        { label: 'Individual accounts', value: String(individualCount), icon: Hourglass, tone: 'amber' },
+        { label: 'Total bookings', value: String(totalBookings), icon: AlertCircle, tone: 'green' },
       ]} />
-      <DataTable title="Customer accounts" rowKey="name" rows={rows} search="Search customer" exportName="customers.csv"
+      <DataTable title="Customer directory" rowKey="id" rows={rows} search="Search name / company / GSTIN / pincode" exportName="customers.csv"
+        filter={{ key: 'type', label: 'All types', options: ['BUSINESS', 'INDIVIDUAL'] }}
         columns={[
-          { key: 'name', label: 'Customer', render: (r) => <b>{r.name}</b> },
-          { key: 'gstin', label: 'GSTIN / Phone', className: 'id' },
-          statusCol('status', 'Verification'),
-          { key: 'limit', label: 'Credit limit', className: 'id' },
-          {
-            key: 'used', label: 'Utilised', csv: (r) => `${r.used}%`,
-            render: (r) => (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 130 }}>
-                <div style={{ flex: 1 }}><Progress value={r.used} tone={r.used > 80 ? 'warn' : 'accent'} /></div>
-                <span className="mono small">{r.used}%</span>
-              </div>
-            ),
-          },
-          { key: 'terms', label: 'Terms' },
-          { key: 'outstanding', label: 'Outstanding', className: 'id' },
-          { label: 'Action', noExport: true, render: (r) => <Button size="sm" onClick={() => openReview(`${r.name} account`)}>Manage</Button> },
+          { key: 'name', label: 'Customer', render: (r) => (<><b>{r.name}</b><span className="sec">{r.company}</span></>), csv: (r) => `${r.name} (${r.company})` },
+          { key: 'type', label: 'Type', render: (r) => <Badge tone={r.typeTone}>{r.type}</Badge> },
+          { key: 'phone', label: 'Contact', render: (r) => (<><span className="mono">{r.phone}</span><span className="sec">{r.email}</span></>), csv: (r) => `${r.phone} · ${r.email}` },
+          { key: 'location', label: 'City / State / PIN' },
+          { key: 'gstin', label: 'PAN / GSTIN', render: (r) => (<><span className="mono">{r.gstin}</span><span className="sec">{`PAN: ${r.pan}`}</span></>), csv: (r) => `${r.gstin} · PAN ${r.pan}` },
+          { key: 'bookings', label: 'Bookings', className: 'id' },
+          statusCol('status', 'Status'),
+          { label: 'Action', noExport: true, render: (r) => <Button size="sm" onClick={() => openDetail({ kind: 'customer', ...r.raw })}>View</Button> },
         ]} />
     </>
   );
