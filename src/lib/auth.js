@@ -30,6 +30,12 @@ export function getAccessToken() {
 // Use this in all protected API calls:
 // headers: { 'Authorization': `Bearer ${getAccessToken()}`, 'Content-Type': 'application/json' }
 
+export async function getAuthStatus() {
+  const res = await fetch(`${API}/admin/auth/status`);
+  if (!res.ok) return { hasAdmin: true };
+  return res.json();
+}
+
 // ── API 1: Admin Register ────────────────────────────
 // POST /api/v1/admin/auth/register
 // Body: { name, email, password, confirm }
