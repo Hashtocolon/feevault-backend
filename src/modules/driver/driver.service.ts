@@ -13772,6 +13772,7 @@ export class DriverService {
          b.temp_band::text AS temp_band,
          UPPER(COALESCE(b.temp_band::text, '')) AS cooling_mode,
          b.vehicle_class,
+         b.origin_access_instructions AS special_instructions,
          COALESCE(cl.cargo_category, b.temp_band::text) AS cargo_category,
          cl.total_weight_kg,
          cl.packaging,

@@ -349,4 +349,39 @@ export class MasterService {
       ],
     };
   }
+
+  async getHandlingInstructions() {
+    await this.db.query(`
+      CREATE TABLE IF NOT EXISTS public.handling_instructions (
+        id VARCHAR(64) PRIMARY KEY,
+        label TEXT NOT NULL,
+        sort_order INT NOT NULL DEFAULT 0,
+        is_active BOOLEAN NOT NULL DEFAULT true
+      )
+    `);
+
+    const countRes = await this.db.query(
+      `SELECT COUNT(*)::int AS cnt FROM public.handling_instructions`,
+    );
+    if (Number(countRes.rows[0]?.cnt || 0) === 0) {
+      await this.db.query(`
+        INSERT INTO public.handling_instructions (id, label, sort_order) VALUES
+          ('none', 'No Special Instruction', 1),
+          ('speed_limit_50', 'Fragile Cargo — Max Speed 50 km/h (Eggs / Glass)', 2),
+          ('smooth_driving', 'No Sudden Braking / Smooth Driving', 3),
+          ('continuous_cooling', 'Continuous Reefer Cooling (Do Not Turn Off)', 4),
+          ('no_double_stack', 'Stacking Limit — Do Not Double Stack', 5),
+          ('others', 'Others (Write Custom Instruction)', 99)
+        ON CONFLICT (id) DO NOTHING
+      `);
+    }
+
+    const res = await this.db.query(
+      `SELECT id, label
+       FROM public.handling_instructions
+       WHERE is_active = true
+       ORDER BY sort_order ASC, label ASC`,
+    );
+    return { handlingInstructions: res.rows };
+  }
 }

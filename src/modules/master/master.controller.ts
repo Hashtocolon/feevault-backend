@@ -58,4 +58,9 @@ getCargoCategories() {
   getDietaryFlags() {
     return this.masterService.getDietaryFlags();
   }
+
+  @Get('handling-instructions')
+  getHandlingInstructions() {
+    return this.masterService.getHandlingInstructions();
+  }
 }
