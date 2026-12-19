@@ -14662,13 +14662,13 @@ export class DriverService {
          t.status AS trip_status,
          b.booking_ref,
          b.status AS booking_status,
-         COALESCE(u.full_name, b.shipper_contact_name, 'Customer') AS customer_name,
-         COALESCE(u.phone_number, b.shipper_contact_phone) AS customer_phone,
+         COALESCE(NULLIF(cp.display_name, ''), NULLIF(u.full_name, ''), b.origin_contact_name, 'Customer') AS customer_name,
+         COALESCE(NULLIF(u.phone, ''), NULLIF(u.mobile_number, ''), b.origin_contact_phone) AS customer_phone,
          u.id AS customer_user_id
        FROM public.trips t
        LEFT JOIN public.bookings b ON b.id = t.booking_id
        LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
-       LEFT JOIN public.users u ON u.id = COALESCE(b.customer_user_id, cp.user_id)
+       LEFT JOIN public.users u ON u.id = COALESCE(b.user_id, cp.user_id)
        WHERE (t.trip_ref = $1 OR t.id::text = $1)
          AND t.driver_user_id = $2::uuid
        LIMIT 1`,
