@@ -155,25 +155,46 @@ export class DriverComplianceService {
 
     const rows = result.rows;
 
-    const vehRes = await this.db.query(
-      `SELECT v.*, d.license_number, d.kyc_status AS driver_kyc_status
-       FROM drivers d
-       LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
-       WHERE d.user_id = $1
-       LIMIT 1`,
-      [scope.userId],
-    ).catch(() => ({ rows: [] as any[] }));
+    const [vehRes, bgRes] = await Promise.all([
+      this.db
+        .query(
+          `SELECT v.*, d.license_number, d.kyc_status AS driver_kyc_status
+           FROM drivers d
+           LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+           WHERE d.user_id = $1
+           LIMIT 1`,
+          [scope.userId],
+        )
+        .catch(() => ({ rows: [] as any[] })),
+      this.db
+        .query(
+          `SELECT certificate_number, pvc_expiry_date, expiry_date, document_url, verification_status
+           FROM driver_background_verifications
+           WHERE driver_user_id = $1 OR user_id = $1
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [scope.userId],
+        )
+        .catch(() => ({ rows: [] as any[] })),
+    ]);
 
     const veh = vehRes.rows[0] || {};
+    const bg = bgRes.rows[0] || {};
     const vehicleNumber = veh.registration_number || null;
+
+    const newVehicleFitnessExpiry =
+      !veh.fitness_doc_url && veh.is_new_vehicle && veh.created_at
+        ? new Date(new Date(veh.created_at).getTime() + 730 * 24 * 60 * 60 * 1000)
+        : null;
 
     const vehicleFallbacks: Record<
       string,
       { url?: string | null; exp?: any; cert?: string | null }
     > = {
       FITNESS_CERTIFICATE: {
-        url: veh.fitness_doc_url,
-        exp: veh.fitness_expiry_date,
+        url: veh.fitness_doc_url || (veh.is_new_vehicle ? 'NEW_VEHICLE' : null),
+        exp: veh.fitness_expiry_date || newVehicleFitnessExpiry,
+        cert: !veh.fitness_doc_url && veh.is_new_vehicle ? 'NEW-VEHICLE (2YR)' : null,
       },
       NATIONAL_PERMIT: {
         url: veh.permit_doc_url,
@@ -204,6 +225,11 @@ export class DriverComplianceService {
         url: veh.license_number ? 'ON_FILE' : null,
         exp: null,
         cert: veh.license_number || null,
+      },
+      POLICE_VERIFICATION: {
+        url: bg.document_url || null,
+        exp: bg.pvc_expiry_date || bg.expiry_date || null,
+        cert: bg.certificate_number || null,
       },
     };
 
@@ -247,7 +273,11 @@ export class DriverComplianceService {
         daysRemaining: expiry ? calculated.daysRemaining : null,
         status,
         isMandatory: master.mandatory,
-        documentUrl: record?.document_url || (fb?.url !== 'ON_FILE' ? fb?.url : null) || null,
+        documentUrl:
+          record?.document_url ||
+          (fb?.url && fb.url !== 'ON_FILE' && fb.url !== 'NEW_VEHICLE'
+            ? fb.url
+            : null),
       };
     });
 

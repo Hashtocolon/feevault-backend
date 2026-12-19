@@ -211,6 +211,8 @@ export class DriverService {
             v.tax_expiry_date,
             v.fitness_doc_url,
             v.fitness_expiry_date,
+            v.is_new_vehicle,
+            v.created_at AS vehicle_created_at,
             v.calibration_cert_url,
             v.calibration_expiry_date,
             v.pest_control_cert_url,
@@ -406,7 +408,15 @@ export class DriverService {
           {name: 'National Permit', url: driver.permit_doc_url, exp: driver.permit_expiry_date},
           {name: 'Emission / PUC', url: driver.emission_doc_url, exp: driver.emission_expiry_date},
           {name: 'Road Tax', url: driver.tax_doc_url, exp: driver.tax_expiry_date},
-          {name: 'Fitness Cert', url: driver.fitness_doc_url, exp: driver.fitness_expiry_date},
+          {
+            name: 'Fitness Cert',
+            url: driver.fitness_doc_url || (driver.is_new_vehicle ? 'NEW_VEHICLE' : null),
+            exp:
+              driver.fitness_expiry_date ||
+              (!driver.fitness_doc_url && driver.is_new_vehicle && driver.vehicle_created_at
+                ? new Date(new Date(driver.vehicle_created_at).getTime() + 730 * 24 * 60 * 60 * 1000)
+                : null),
+          },
           {name: 'Reefer Calibration', url: driver.calibration_cert_url, exp: driver.calibration_expiry_date},
           {name: 'Pest Control', url: driver.pest_control_cert_url, exp: null},
         ]
