@@ -28,6 +28,7 @@ export function Dashboard() {
   const [kpis, setKpis] = useState(null);
   const [trips, setTrips] = useState([]);
   const [queue, setQueue] = useState([]);
+  const [focusRef, setFocusRef] = useState(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -53,6 +54,9 @@ export function Dashboard() {
   const rows = trips.map((t) => ({
     id: t.tripReference,
     customer: t.customer || 'Customer',
+    companyName: t.companyName || null,
+    pickupAddress: t.pickupAddress || '—',
+    dropAddress: t.dropAddress || '—',
     route: t.route,
     vehicle: t.vehicleNumber || t.vehicle,
     driver: t.driverName || t.driver,
@@ -66,8 +70,34 @@ export function Dashboard() {
 
   const columns = [
     { key: 'id', label: 'Trip', className: 'id' },
-    { key: 'customer', label: 'Customer' },
-    { key: 'route', label: 'Route' },
+    {
+      key: 'customer',
+      label: 'Customer',
+      render: (r) => (
+        <div>
+          <b>{r.customer}</b>
+          {r.companyName && <span className="sec">{r.companyName}</span>}
+        </div>
+      ),
+      csv: (r) => (r.companyName ? `${r.customer} (${r.companyName})` : r.customer),
+    },
+    {
+      key: 'route',
+      label: 'Pickup & Drop Address',
+      render: (r) => (
+        <div style={{ minWidth: 230, maxWidth: 340, whiteSpace: 'normal', lineHeight: 1.35, fontSize: 12 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginBottom: 4 }}>
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#16a34a', marginTop: 5, flexShrink: 0 }} />
+            <span><b>Pickup:</b> {r.pickupAddress}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2563eb', marginTop: 5, flexShrink: 0 }} />
+            <span><b>Drop:</b> {r.dropAddress}</span>
+          </div>
+        </div>
+      ),
+      csv: (r) => `${r.pickupAddress} -> ${r.dropAddress}`,
+    },
     { key: 'vehicle', label: 'Vehicle / driver', render: (r) => (<><span className="mono">{r.vehicle}</span><span className="sec">{r.driver}</span></>), csv: (r) => `${r.vehicle} · ${r.driver}` },
     { key: 'temp', label: 'Temperature', render: (r) => <Temp value={r.temp} state={r.tempState} /> },
     { key: 'eta', label: 'ETA', className: 'id' },
@@ -76,13 +106,18 @@ export function Dashboard() {
       label: 'Action', noExport: true,
       render: (r) => r.tone === 'red'
         ? <Button size="sm" variant="danger" onClick={() => go('alerts')}>Resolve</Button>
-        : <Button size="sm" onClick={() => openDetail(r.raw || r.id)}>View</Button>,
+        : (
+          <div className="row-actions">
+            <Button size="sm" onClick={() => setFocusRef(r.id)}>Map</Button>
+            <Button size="sm" onClick={() => openDetail(r.raw || r.id)}>View</Button>
+          </div>
+        ),
     },
   ];
 
   const healthyCount = trips.filter((t) => t.tempStatus !== 'BREACH').length;
   const breachCount = trips.filter((t) => t.tempStatus === 'BREACH').length;
-  const activeFocus = trips[0] || null;
+  const activeFocus = trips.find((t) => t.tripReference === focusRef) || trips.find((t) => t.originLat != null && t.destLat != null) || trips[0] || null;
 
   return (
     <>

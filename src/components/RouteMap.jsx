@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-// Live interactive Leaflet map showing real truck GPS positions, routes & status.
+// Live interactive Leaflet map showing Pickup, Drop, Route Line & moving Truck GPS.
 export default function RouteMap({
   height = 330,
   label,
@@ -10,7 +10,7 @@ export default function RouteMap({
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
-  const markersRef = useRef(new Map());
+  const lastFitKeyRef = useRef('');
 
   useEffect(() => {
     const L = window.L;
@@ -32,7 +32,7 @@ export default function RouteMap({
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
-      markersRef.current.clear();
+      lastFitKeyRef.current = '';
     };
   }, []);
 
@@ -43,12 +43,11 @@ export default function RouteMap({
     if (!L || !map || !layer) return;
 
     layer.clearLayers();
-    markersRef.current.clear();
 
     const list = trips.length > 0 ? trips : selectedTrip ? [selectedTrip] : [];
     const bounds = [];
+    const activeFocus = selectedTrip || list.find((t) => t.originLat != null && t.destLat != null) || list[0];
 
-    const activeFocus = selectedTrip || list[0];
     if (
       activeFocus &&
       activeFocus.originLat != null &&
@@ -58,31 +57,61 @@ export default function RouteMap({
     ) {
       const origin = [activeFocus.originLat, activeFocus.originLng];
       const dest = [activeFocus.destLat, activeFocus.destLng];
+      const hasTruckPos = activeFocus.lat != null && activeFocus.lng != null;
+      const truckPos = hasTruckPos ? [activeFocus.lat, activeFocus.lng] : null;
       bounds.push(origin, dest);
+      if (truckPos) bounds.push(truckPos);
 
+      // Planned corridor guide line (Pickup -> Drop)
       L.polyline([origin, dest], {
-        color: '#0ea5e9',
-        weight: 3.5,
-        dashArray: '8 6',
-        opacity: 0.9,
+        color: '#94a3b8',
+        weight: 2.5,
+        dashArray: '4 6',
+        opacity: 0.45,
       }).addTo(layer);
 
-      L.circleMarker(origin, {
-        radius: 6,
-        color: '#16a34a',
-        fillColor: '#16a34a',
-        fillOpacity: 1,
-      })
-        .bindPopup(`<b>Pickup</b><br/>${activeFocus.pickupAddress || 'Origin'}`)
+      if (truckPos) {
+        // Traveled leg: Pickup -> Live Truck
+        L.polyline([origin, truckPos], {
+          color: '#059669',
+          weight: 4,
+          opacity: 0.9,
+        }).addTo(layer);
+
+        // Remaining leg: Live Truck -> Drop
+        L.polyline([truckPos, dest], {
+          color: '#2563eb',
+          weight: 3.5,
+          dashArray: '8 6',
+          opacity: 0.92,
+        }).addTo(layer);
+      } else {
+        L.polyline([origin, dest], {
+          color: '#0ea5e9',
+          weight: 4,
+          dashArray: '8 6',
+          opacity: 0.9,
+        }).addTo(layer);
+      }
+
+      const pickupIcon = L.divIcon({
+        className: 'zoop-pin-pickup',
+        html: `<div style="width:26px;height:26px;border-radius:50%;background:#16a34a;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:900;font-family:Manrope,sans-serif;">P</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
+      });
+      L.marker(origin, { icon: pickupIcon })
+        .bindPopup(`<div style="font-family:Manrope,sans-serif;max-width:240px;"><b style="color:#16a34a;">Pickup Point</b><div style="font-size:12px;margin-top:3px;">${activeFocus.pickupAddress || 'Origin'}</div></div>`)
         .addTo(layer);
 
-      L.circleMarker(dest, {
-        radius: 6,
-        color: '#2563eb',
-        fillColor: '#2563eb',
-        fillOpacity: 1,
-      })
-        .bindPopup(`<b>Drop</b><br/>${activeFocus.dropAddress || 'Destination'}`)
+      const dropIcon = L.divIcon({
+        className: 'zoop-pin-drop',
+        html: `<div style="width:26px;height:26px;border-radius:50%;background:#2563eb;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:900;font-family:Manrope,sans-serif;">D</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
+      });
+      L.marker(dest, { icon: dropIcon })
+        .bindPopup(`<div style="font-family:Manrope,sans-serif;max-width:240px;"><b style="color:#2563eb;">Drop Point</b><div style="font-size:12px;margin-top:3px;">${activeFocus.dropAddress || 'Destination'}</div></div>`)
         .addTo(layer);
     }
 
@@ -99,31 +128,34 @@ export default function RouteMap({
         className: 'zoop-truck-pin',
         html: `
           <div style="position:relative;display:flex;align-items:center;justify-content:center;">
-            ${isLive ? `<span style="position:absolute;width:30px;height:30px;border-radius:50%;background:${color};opacity:0.25;"></span>` : ''}
-            <div style="width:26px;height:26px;border-radius:50%;background:${color};border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:800;">
+            ${isLive ? `<span style="position:absolute;width:34px;height:34px;border-radius:50%;background:${color};opacity:0.25;"></span>` : ''}
+            <div style="width:28px;height:28px;border-radius:50%;background:${color};border:2.5px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.32);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:800;">
               🚛
             </div>
           </div>
         `,
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
       });
 
-      const marker = L.marker(pos, { icon }).addTo(layer);
-      marker.bindPopup(`
-        <div style="font-family:Manrope,sans-serif;min-width:170px;">
-          <div style="font-weight:800;color:#0e86a0;margin-bottom:3px;">${t.tripReference}</div>
-          <div style="font-size:12px;font-weight:700;">${t.vehicleNumber || t.vehicle}</div>
-          <div style="font-size:11.5px;color:#475569;">${t.driverName || t.driver}</div>
-          <div style="font-size:11.5px;margin-top:4px;">Temp: <b>${t.currentTemp !== null ? `${t.currentTemp}°C` : '—'}</b> · Door: <b>${t.doorStatus || 'CLOSED'}</b></div>
-          <div style="font-size:11px;color:#64748b;">Status: ${t.status || 'IN_TRANSIT'}</div>
-        </div>
-      `);
-      markersRef.current.set(t.tripReference, marker);
+      L.marker(pos, { icon, zIndexOffset: 400 })
+        .bindPopup(`
+          <div style="font-family:Manrope,sans-serif;min-width:190px;">
+            <div style="font-weight:800;color:#0e86a0;margin-bottom:3px;">${t.tripReference}</div>
+            <div style="font-size:12px;font-weight:700;">${t.vehicleNumber || t.vehicle}</div>
+            <div style="font-size:11.5px;color:#475569;">${t.driverName || t.driver}</div>
+            ${t.customer ? `<div style="font-size:11.5px;color:#0f172a;margin-top:2px;">Customer: <b>${t.customer}</b></div>` : ''}
+            <div style="font-size:11.5px;margin-top:4px;">Temp: <b>${t.currentTemp !== null ? `${t.currentTemp}°C` : '—'}</b> · Door: <b>${t.doorStatus || 'CLOSED'}</b></div>
+            <div style="font-size:11px;color:#64748b;">Status: ${t.status || 'IN_TRANSIT'}</div>
+          </div>
+        `)
+        .addTo(layer);
     }
 
-    if (bounds.length > 0) {
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    const fitKey = `${activeFocus?.tripReference || ''}:${list.map((t) => t.tripReference).join(',')}`;
+    if (bounds.length > 0 && fitKey !== lastFitKeyRef.current) {
+      lastFitKeyRef.current = fitKey;
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
     }
   }, [trips, selectedTrip]);
 
@@ -138,6 +170,34 @@ export default function RouteMap({
           {label}
         </div>
       )}
+      <div
+        style={{
+          position: 'absolute',
+          left: 12,
+          bottom: 12,
+          zIndex: 500,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '5px 10px',
+          borderRadius: 999,
+          background: 'rgba(15, 23, 42, 0.82)',
+          color: '#fff',
+          fontSize: 11,
+          fontWeight: 700,
+          backdropFilter: 'blur(6px)',
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#16a34a' }} /> Pickup
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span>🚛</span> Live Truck
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2563eb' }} /> Drop
+        </span>
+      </div>
     </div>
   );
 }
