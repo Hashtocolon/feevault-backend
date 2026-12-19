@@ -116,6 +116,60 @@ export default function Modal({ modal }) {
       );
     }
 
+    if (obj?.kind === 'payment') {
+      const fmtInr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      const fmtDt = (iso) => {
+        if (!iso) return '—';
+        try {
+          return new Date(iso).toLocaleString('en-IN', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit',
+          });
+        } catch { return '—'; }
+      };
+      return (
+        <Shell eyebrow={`${obj.invoiceNumber || 'Invoice'} · ${obj.bookingRef}`} title={obj.customerName || 'Customer Payment'} onClose={closeModal}
+          footer={<Button variant="primary" onClick={closeModal}>Close</Button>}>
+          <dl className="detail-grid" style={{ margin: 0 }}>
+            <div><dt>Booking Ref</dt><dd className="mono">{obj.bookingRef || '—'}</dd></div>
+            <div><dt>Invoice Number</dt><dd className="mono">{obj.invoiceNumber || '—'}</dd></div>
+            <div><dt>LR Number</dt><dd className="mono">{obj.lrNumber || '—'}</dd></div>
+            <div><dt>Payment Status</dt><dd>{String(obj.paymentStatus || 'pending').toUpperCase()}</dd></div>
+            <div><dt>Payment Method</dt><dd>{String(obj.paymentMethod || '—').toUpperCase()}</dd></div>
+            <div><dt>Booking Status</dt><dd>{String(obj.bookingStatus || '—').toUpperCase()}</dd></div>
+            <div><dt>Customer Contact</dt><dd className="mono">{obj.customerPhone !== '—' ? obj.customerPhone : obj.customerEmail || '—'}</dd></div>
+            <div><dt>Assigned Driver</dt><dd>{obj.driverName || 'Unassigned'}</dd></div>
+            <div><dt>Vehicle / Model</dt><dd>{`${obj.vehicleClass || '—'} · ${String(obj.hiringModel || 'ftl').toUpperCase()} (${obj.distanceKm || 0} km)`}</dd></div>
+            <div><dt>Paid / Created At</dt><dd>{fmtDt(obj.createdAt)}</dd></div>
+            <div><dt>Base Freight</dt><dd className="mono">{fmtInr(obj.baseFreightInr)}</dd></div>
+            <div><dt>Reefer Surcharge</dt><dd className="mono">{fmtInr(obj.reeferSurchargeInr)}</dd></div>
+            <div><dt>Tolls & Other</dt><dd className="mono">{fmtInr(Number(obj.tollsInr || 0) + Number(obj.otherChargesInr || 0))}</dd></div>
+            <div><dt>GST (18%)</dt><dd className="mono">{fmtInr(obj.gstInr)}</dd></div>
+            <div style={{ gridColumn: '1 / -1' }}><dt>Total Paid</dt><dd className="mono" style={{ fontSize: 16, fontWeight: 700 }}>{fmtInr(obj.totalPaidInr)}</dd></div>
+            {Array.isArray(obj.fareLines) && obj.fareLines.length > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <dt>Itemized Fare Breakup</dt>
+                <dd style={{ marginTop: 6, display: 'grid', gap: 6 }}>
+                  {obj.fareLines.map((ln, idx) => (
+                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                      <span>{ln.label || ln.code}</span>
+                      <b className="mono">{ln.formatted || fmtInr(Number(ln.amountMinor || 0) / 100)}</b>
+                    </div>
+                  ))}
+                </dd>
+              </div>
+            )}
+            {Number(obj.refundAmountInr || 0) > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <dt>Refund ({obj.refundStatus || 'processed'})</dt>
+                <dd className="mono" style={{ color: '#dc2626' }}>{fmtInr(obj.refundAmountInr)}</dd>
+              </div>
+            )}
+          </dl>
+        </Shell>
+      );
+    }
+
     const t = obj;
     const ref = t ? t.tripReference : modal.id;
     return (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Plus, TrendingUp, Banknote, Percent, Undo2, FileSpreadsheet, Calculator, Check, X, CreditCard, RefreshCw, Eye } from 'lucide-react';
+import { Download, Plus, TrendingUp, Banknote, Percent, Undo2, FileSpreadsheet, Calculator, Check, X, CreditCard, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, Card, PageHeader, Stats, Tabs } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
@@ -201,10 +201,9 @@ const fmtDate = (iso) => {
 };
 
 export function CustomerPayments() {
-  const { toast } = useApp();
+  const { toast, openDetail } = useApp();
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -277,10 +276,10 @@ export function CustomerPayments() {
     { key: 'statusUpper', label: 'Payment Status', render: (r) => <Badge tone={r.tone}>{r.statusUpper}</Badge> },
     { key: 'dateDisplay', label: 'Date' },
     {
-      label: 'Breakup',
+      label: 'Action',
       noExport: true,
       render: (r) => (
-        <Button size="sm" icon={Eye} onClick={() => setSelected(r)}>View</Button>
+        <Button size="sm" onClick={() => openDetail({ kind: 'payment', ...r })}>View</Button>
       ),
     },
   ];
@@ -320,59 +319,6 @@ export function CustomerPayments() {
           );
         }}
       </Tabs>
-
-      {selected && (
-        <div className="modal-backdrop" onClick={() => setSelected(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
-            <div className="modal-head">
-              <div>
-                <div className="eyebrow">{selected.invoiceNumber} · {selected.bookingRef}</div>
-                <h3 style={{ margin: '2px 0 0' }}>{selected.customerName}</h3>
-              </div>
-              <button className="icon-btn" onClick={() => setSelected(null)} aria-label="Close"><X size={18} /></button>
-            </div>
-            <div className="modal-body" style={{ display: 'grid', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span className="muted">LR Number</span><b>{selected.lrNumber}</b>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span className="muted">Driver</span><b>{selected.driverName}</b>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span className="muted">Payment Method / Status</span>
-                <b>{String(selected.paymentMethod).toUpperCase()} · {String(selected.paymentStatus).toUpperCase()}</b>
-              </div>
-              <hr style={{ border: 0, borderTop: '1px solid var(--border, #e2e8f0)', margin: '4px 0' }} />
-              {Array.isArray(selected.fareLines) && selected.fareLines.length > 0 ? (
-                selected.fareLines.map((ln, idx) => (
-                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                    <span>{ln.label || ln.code}</span>
-                    <b>{ln.formatted || inr(Number(ln.amountMinor || 0) / 100)}</b>
-                  </div>
-                ))
-              ) : (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Base Freight</span><b>{inr(selected.baseFreightInr)}</b></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Reefer Surcharge</span><b>{inr(selected.reeferSurchargeInr)}</b></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>Tolls & Other Charges</span><b>{inr(Number(selected.tollsInr || 0) + Number(selected.otherChargesInr || 0))}</b></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>GST (18%)</span><b>{inr(selected.gstInr)}</b></div>
-                </>
-              )}
-              <hr style={{ border: 0, borderTop: '1px solid var(--border, #e2e8f0)', margin: '4px 0' }} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15 }}>
-                <b>Total Paid</b>
-                <b>{inr(selected.totalPaidInr)}</b>
-              </div>
-              {Number(selected.refundAmountInr || 0) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#dc2626' }}>
-                  <span>Refund ({selected.refundStatus || 'processed'})</span>
-                  <b>{inr(selected.refundAmountInr)}</b>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }
