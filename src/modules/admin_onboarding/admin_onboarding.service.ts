@@ -121,12 +121,20 @@ export class AdminOnboardingService {
     const result = await this.db.query(
       `SELECT
         cp.id,
-        COALESCE(cp.company_name, cp.display_name, u.full_name, 'Customer') AS legal_name,
+        COALESCE(cp.display_name, u.full_name, cp.company_name, 'Customer') AS display_name,
+        cp.company_name,
+        COALESCE(cp.account_type, 'business') AS account_type,
         cp.gstin,
         COALESCE(cp.pan_number, cp.pan) AS pan,
-        COALESCE(cp.billing_email, u.email, u.mobile_number, u.phone) AS billing_email,
-        COALESCE(cp.status, CASE WHEN cp.is_gstin_verified THEN 'VERIFIED' ELSE 'ACTIVE' END) AS status,
+        COALESCE(cp.fssai_license_number, cp.fssai_number) AS fssai,
+        COALESCE(cp.billing_email, u.email) AS email,
         COALESCE(cp.billing_phone, u.mobile_number, u.phone) AS phone_number,
+        cp.address_line1,
+        cp.address_line2,
+        cp.city,
+        cp.state,
+        cp.pincode,
+        COALESCE(cp.status, CASE WHEN cp.is_gstin_verified THEN 'VERIFIED' ELSE 'ACTIVE' END) AS status,
         (SELECT COUNT(*)::int FROM public.bookings b WHERE b.customer_id = cp.id) AS total_bookings
        FROM public.customer_profiles cp
        LEFT JOIN public.users u ON u.id = cp.user_id
@@ -134,19 +142,36 @@ export class AdminOnboardingService {
        LIMIT 50`,
     );
 
-    return result.rows.map((customer: any) => ({
-      customerId: customer.id,
-      legalName: customer.legal_name,
-      gstin: customer.gstin || '—',
-      pan: customer.pan || '—',
-      billingEmail: customer.billing_email || customer.phone_number || '—',
-      phone: customer.phone_number || '—',
-      creditLimitInr: 0,
-      paymentTerms: 'Prepaid / UPI',
-      utilizedCreditInr: 0,
-      totalBookings: Number(customer.total_bookings || 0),
-      status: customer.status,
-    }));
+    return result.rows.map((customer: any) => {
+      const address = [
+        customer.address_line1,
+        customer.address_line2,
+        customer.city,
+        customer.state,
+        customer.pincode,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      return {
+        customerId: customer.id,
+        displayName: customer.display_name,
+        companyName: customer.company_name || '—',
+        legalName: customer.company_name || customer.display_name,
+        accountType: String(customer.account_type || 'business').toUpperCase(),
+        gstin: customer.gstin || '—',
+        pan: customer.pan || '—',
+        fssai: customer.fssai || '—',
+        email: customer.email || '—',
+        phone: customer.phone_number || '—',
+        city: customer.city || '—',
+        state: customer.state || '—',
+        pincode: customer.pincode || '—',
+        address: address || '—',
+        totalBookings: Number(customer.total_bookings || 0),
+        status: customer.status,
+      };
+    });
   }
 
   // API 3.4 - Create Enterprise Customer
