@@ -41,7 +41,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = `${pageById(page)?.label ?? 'Admin'} · Zoop Control Tower`;
+    document.title = `${pageById(page)?.label ?? 'Admin'} · Zoopp Control Tower`;
   }, [page]);
 
   const toast = useCallback((message) => {

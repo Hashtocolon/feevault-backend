@@ -7,7 +7,7 @@ export default function Sidebar({ page, onNavigate, open, onLogout }) {
       <div className="sidebar-brand">
         <div className="brand-mark">Z</div>
         <div>
-          <div className="brand-name">ZOOP Admin</div>
+          <div className="brand-name">ZOOPP Admin</div>
           <div className="brand-sub">Control tower · P01</div>
         </div>
       </div>

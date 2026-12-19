@@ -31,7 +31,7 @@ export default function AuthScreen({ onAuth }) {
         <div className="auth-brand">
           <div className="auth-logo">Z</div>
           <div>
-            <div className="auth-brand-name">ZOOPADMIN</div>
+            <div className="auth-brand-name">ZOOPP ADMIN</div>
             <div className="auth-brand-sub">Control tower</div>
           </div>
         </div>
