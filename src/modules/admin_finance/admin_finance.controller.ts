@@ -25,6 +25,12 @@ export class AdminFinanceController {
     private readonly financeService: AdminFinanceService,
   ) {}
 
+  // API 5.0 - Customer booking payments
+  @Get('customer-payments')
+  getCustomerPayments() {
+    return this.financeService.getCustomerPayments();
+  }
+
   // API 5.1
   @Get('settlements')
   getSettlements() {

@@ -16,6 +16,76 @@ import { UpdateExpenseDto } from './dto/update-expense.dto';
 export class AdminFinanceService {
   constructor(private readonly db: DatabaseService) {}
 
+  // API 5.0 - Customer booking payments (from bookings)
+  async getCustomerPayments() {
+    const result = await this.db.query(
+      `SELECT
+        b.id,
+        b.booking_ref,
+        b.lr_number,
+        b.invoice_number,
+        b.hiring_model,
+        b.status AS booking_status,
+        b.payment_method,
+        b.payment_status,
+        b.refund_status,
+        COALESCE(b.refund_amount_minor, 0) AS refund_amount_minor,
+        COALESCE(b.total_distance_km, 0) AS total_distance_km,
+        COALESCE(b.fare_base_minor, 0) AS fare_base_minor,
+        COALESCE(b.fare_reefer_surcharge_minor, 0) AS fare_reefer_surcharge_minor,
+        COALESCE(b.fare_tolls_minor, 0) AS fare_tolls_minor,
+        COALESCE(b.fare_other_minor, 0) + COALESCE(b.fare_multistop_minor, 0) AS fare_other_minor,
+        COALESCE(b.fare_gst_minor, 0) AS fare_gst_minor,
+        COALESCE(b.fare_total_minor, 0) AS fare_total_minor,
+        b.fare_lines_json,
+        b.created_at,
+        COALESCE(NULLIF(cp.company_name, ''), NULLIF(u.full_name, ''), 'Customer') AS customer_name,
+        COALESCE(cp.customer_type, 'business') AS customer_type,
+        u.phone AS customer_phone,
+        u.email AS customer_email,
+        COALESCE(vc.class_name, b.vehicle_class, '—') AS vehicle_class,
+        COALESCE(d.full_name, 'Unassigned') AS driver_name
+       FROM public.bookings b
+       LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
+       LEFT JOIN public.users u ON u.id = cp.user_id
+       LEFT JOIN public.admin_vehicle_classes vc ON vc.id = b.vehicle_class
+       LEFT JOIN public.drivers d ON d.id = b.assigned_driver_id
+       WHERE COALESCE(b.fare_total_minor, 0) > 0
+          OR b.payment_status IS NOT NULL
+          OR b.status <> 'draft'
+       ORDER BY b.created_at DESC
+       LIMIT 100`,
+    );
+
+    return result.rows.map((row: any) => ({
+      id: row.id,
+      bookingRef: row.booking_ref || '—',
+      lrNumber: row.lr_number || '—',
+      invoiceNumber: row.invoice_number || '—',
+      hiringModel: row.hiring_model || 'ftl',
+      bookingStatus: row.booking_status || 'draft',
+      paymentMethod: row.payment_method || '—',
+      paymentStatus: row.payment_status || 'pending',
+      refundStatus: row.refund_status || null,
+      refundAmountInr: Number(row.refund_amount_minor || 0) / 100,
+      distanceKm: Number(row.total_distance_km || 0),
+      baseFreightInr: Number(row.fare_base_minor || 0) / 100,
+      reeferSurchargeInr: Number(row.fare_reefer_surcharge_minor || 0) / 100,
+      tollsInr: Number(row.fare_tolls_minor || 0) / 100,
+      otherChargesInr: Number(row.fare_other_minor || 0) / 100,
+      gstInr: Number(row.fare_gst_minor || 0) / 100,
+      totalPaidInr: Number(row.fare_total_minor || 0) / 100,
+      fareLines: Array.isArray(row.fare_lines_json) ? row.fare_lines_json : [],
+      customerName: row.customer_name,
+      customerType: row.customer_type,
+      customerPhone: row.customer_phone || '—',
+      customerEmail: row.customer_email || '—',
+      vehicleClass: row.vehicle_class,
+      driverName: row.driver_name,
+      createdAt: row.created_at,
+    }));
+  }
+
   // API 5.1 - Partner settlement runs and trip ledgers (Real trip_settlements)
   async getSettlements() {
     const result = await this.db.query(
