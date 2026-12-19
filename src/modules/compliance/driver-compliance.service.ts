@@ -155,60 +155,108 @@ export class DriverComplianceService {
 
     const rows = result.rows;
 
+    const vehRes = await this.db.query(
+      `SELECT v.*, d.license_number, d.kyc_status AS driver_kyc_status
+       FROM drivers d
+       LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
+       WHERE d.user_id = $1
+       LIMIT 1`,
+      [scope.userId],
+    ).catch(() => ({ rows: [] as any[] }));
+
+    const veh = vehRes.rows[0] || {};
+    const vehicleNumber = veh.registration_number || null;
+
+    const vehicleFallbacks: Record<
+      string,
+      { url?: string | null; exp?: any; cert?: string | null }
+    > = {
+      FITNESS_CERTIFICATE: {
+        url: veh.fitness_doc_url,
+        exp: veh.fitness_expiry_date,
+      },
+      NATIONAL_PERMIT: {
+        url: veh.permit_doc_url,
+        exp: veh.permit_expiry_date,
+      },
+      COMMERCIAL_INSURANCE: {
+        url: veh.insurance_doc_url,
+        exp: veh.insurance_expiry_date,
+      },
+      CARRIER_LEGAL_LIABILITY: {
+        url: veh.goods_insurance_doc_url,
+        exp: null,
+      },
+      POLLUTION_UNDER_CONTROL: {
+        url: veh.emission_doc_url,
+        exp: veh.emission_expiry_date,
+      },
+      NABL_REEFER_CALIBRATION: {
+        url: veh.calibration_cert_url,
+        exp: veh.calibration_expiry_date,
+        cert: veh.calibration_cert_number,
+      },
+      CONTAINER_PEST_HYGIENE: {
+        url: veh.pest_control_cert_url,
+        exp: null,
+      },
+      DRIVING_LICENSE: {
+        url: veh.license_number ? 'ON_FILE' : null,
+        exp: null,
+        cert: veh.license_number || null,
+      },
+    };
+
     // Always return all nine master documents
     const documents = DOCUMENTS.map((master) => {
       const record = rows.find(
         (row) => row.document_code === master.code,
       );
+      const fb = vehicleFallbacks[master.code];
 
-      const expiry = record?.expiry_date
-        ? new Date(record.expiry_date)
-            .toISOString()
-            .slice(0, 10)
+      const rawExpiry = record?.expiry_date ?? fb?.exp ?? null;
+      const expiry = rawExpiry
+        ? new Date(rawExpiry).toISOString().slice(0, 10)
         : null;
 
       const calculated = this.calculateStatus(expiry);
 
-      const verificationStatus =
-        record?.verification_status || 'NOT_SUBMITTED';
-
       let status: string;
-
-      if (!record) {
-        status = 'NOT_SUBMITTED';
-      } else if (
-        verificationStatus === 'PENDING_VERIFICATION'
-      ) {
-        status = 'PENDING_VERIFICATION';
-      } else if (verificationStatus !== 'VERIFIED') {
-        status = verificationStatus;
+      if (record) {
+        const vs = record.verification_status || 'VERIFIED';
+        status =
+          vs === 'PENDING_VERIFICATION'
+            ? 'PENDING_VERIFICATION'
+            : vs !== 'VERIFIED'
+              ? vs
+              : expiry
+                ? calculated.status
+                : 'VALID';
+      } else if (fb?.url) {
+        status = expiry ? calculated.status : 'VALID';
       } else {
-        status = calculated.status;
+        status = 'NOT_SUBMITTED';
       }
 
       return {
         documentCode: master.code,
         documentName: master.name,
         certificateNumber:
-          record?.certificate_number || null,
+          record?.certificate_number || fb?.cert || null,
         expiryDate: expiry,
-        daysRemaining: calculated.daysRemaining,
+        daysRemaining: expiry ? calculated.daysRemaining : null,
         status,
         isMandatory: master.mandatory,
-        documentUrl: record?.document_url || null,
+        documentUrl: record?.document_url || (fb?.url !== 'ON_FILE' ? fb?.url : null) || null,
       };
     });
 
-    // Mandatory documents determine dispatch lock
-    const mandatoryDocuments = documents.filter(
-      (doc) => doc.isMandatory,
+    // Expired mandatory documents lock dispatch; missing optional docs do not
+    const expiredDocs = documents.filter(
+      (doc) => doc.isMandatory && doc.status === 'EXPIRED',
     );
-
-    const blockedDocuments = mandatoryDocuments.filter(
-      (doc) =>
-        doc.status === 'EXPIRED' ||
-        doc.status === 'PENDING_VERIFICATION' ||
-        doc.status === 'NOT_SUBMITTED',
+    const missingMandatory = documents.filter(
+      (doc) => doc.isMandatory && doc.status === 'NOT_SUBMITTED',
     );
 
     const actionRequired = documents.some(
@@ -216,20 +264,8 @@ export class DriverComplianceService {
         doc.status === 'EXPIRED' ||
         doc.status === 'DUE_SOON' ||
         doc.status === 'PENDING_VERIFICATION' ||
-        doc.status === 'NOT_SUBMITTED',
+        (doc.isMandatory && doc.status === 'NOT_SUBMITTED'),
     );
-
-    const vehRes = await this.db.query(
-      `SELECT v.registration_number
-       FROM vehicles v
-       LEFT JOIN drivers d ON d.assigned_vehicle_id = v.id
-       WHERE v.owner_user_id = $1 OR d.user_id = $1
-       ORDER BY v.created_at DESC
-       LIMIT 1`,
-      [scope.userId],
-    ).catch(() => ({ rows: [] as any[] }));
-
-    const vehicleNumber = vehRes.rows[0]?.registration_number || null;
 
     return {
       success: true,
@@ -240,14 +276,14 @@ export class DriverComplianceService {
           ? 'ACTION_REQUIRED'
           : 'COMPLIANT',
 
-        isDispatchLocked: blockedDocuments.length > 0,
+        isDispatchLocked: expiredDocs.length > 0,
 
         lockoutReason:
-          blockedDocuments.length > 0
-            ? blockedDocuments
-                .map((doc) => doc.documentCode)
-                .join(', ')
-            : null,
+          expiredDocs.length > 0
+            ? `Expired: ${expiredDocs.map((d) => d.documentName).join(', ')}`
+            : missingMandatory.length > 0
+              ? `Upload pending: ${missingMandatory.map((d) => d.documentName).join(', ')}`
+              : null,
 
         documents,
       },
