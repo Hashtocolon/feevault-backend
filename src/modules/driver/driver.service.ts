@@ -6815,10 +6815,10 @@ export class DriverService {
 
     if (
       receiverOtp &&
-      !/^\d{6}$/.test(receiverOtp)
+      !/^\d{4}$/.test(receiverOtp)
     ) {
       throw new BadRequestException(
-        'receiverOtp must contain exactly 6 digits',
+        'receiverOtp must contain exactly 4 digits',
       );
     }
 
@@ -7554,10 +7554,10 @@ export class DriverService {
 
     if (
       receiverOtp &&
-      !/^\d{6}$/.test(receiverOtp)
+      !/^\d{4}$/.test(receiverOtp)
     ) {
       throw new BadRequestException(
-        'receiverOtp must contain exactly 6 digits',
+        'receiverOtp must contain exactly 4 digits',
       );
     }
 
@@ -8132,10 +8132,10 @@ export class DriverService {
 
     if (
       otpProvided &&
-      !/^\d{6}$/.test(receiverOtp)
+      !/^\d{4}$/.test(receiverOtp)
     ) {
       throw new BadRequestException(
-        'receiverOtp must contain exactly 6 digits',
+        'receiverOtp must contain exactly 4 digits',
       );
     }
 
@@ -9100,10 +9100,10 @@ export class DriverService {
 
     if (
       receiverOtp &&
-      !/^\d{6}$/.test(receiverOtp)
+      !/^\d{4}$/.test(receiverOtp)
     ) {
       throw new BadRequestException(
-        'receiverOtp must contain exactly 6 digits',
+        'receiverOtp must contain exactly 4 digits',
       );
     }
 
