@@ -191,7 +191,30 @@ export class DriverService {
         `SELECT
             d.*,
             v.registration_number,
-            v.vehicle_class
+            v.vehicle_class,
+            v.vehicle_class_code_str,
+            v.payload_capacity_kg,
+            v.min_temp_c,
+            v.max_temp_c,
+            v.reefer_make,
+            v.reefer_model,
+            v.has_door_sensor,
+            v.kyc_status AS vehicle_kyc_status,
+            v.rc_doc_url,
+            v.insurance_doc_url,
+            v.insurance_expiry_date,
+            v.permit_doc_url,
+            v.permit_expiry_date,
+            v.emission_doc_url,
+            v.emission_expiry_date,
+            v.tax_doc_url,
+            v.tax_expiry_date,
+            v.fitness_doc_url,
+            v.fitness_expiry_date,
+            v.calibration_cert_url,
+            v.calibration_expiry_date,
+            v.pest_control_cert_url,
+            v.goods_insurance_doc_url
          FROM drivers d
          LEFT JOIN vehicles v
            ON v.id = d.assigned_vehicle_id
@@ -357,6 +380,7 @@ export class DriverService {
     } catch {}
 
     // Fetch compliance alerts expiring within 30 days (1 month) or already expired
+    const nowMs = Date.now();
     let complianceAlerts: any[] = [];
     try {
       const cal = await this.getComplianceCalendar(userId);
@@ -366,13 +390,57 @@ export class DriverService {
             typeof doc.daysRemaining === 'number' && doc.daysRemaining <= 30,
         )
         .map((doc: any) => ({
-          documentType: doc.documentType,
-          title: doc.title,
+          documentType: doc.documentCode || doc.documentType,
+          title: doc.documentName || doc.title || 'Compliance Document',
           expiryDate: doc.expiryDate,
           daysRemaining: doc.daysRemaining,
           status: doc.daysRemaining <= 0 ? 'EXPIRED' : 'EXPIRING_SOON',
         }));
     } catch {}
+
+    // Also inspect real expiry dates & uploaded docs stored on vehicles row
+    const vehicleDocChecks = driver.registration_number
+      ? [
+          {name: 'RC Book', url: driver.rc_doc_url, exp: null},
+          {name: 'Insurance', url: driver.insurance_doc_url, exp: driver.insurance_expiry_date},
+          {name: 'National Permit', url: driver.permit_doc_url, exp: driver.permit_expiry_date},
+          {name: 'Emission / PUC', url: driver.emission_doc_url, exp: driver.emission_expiry_date},
+          {name: 'Road Tax', url: driver.tax_doc_url, exp: driver.tax_expiry_date},
+          {name: 'Fitness Cert', url: driver.fitness_doc_url, exp: driver.fitness_expiry_date},
+          {name: 'Reefer Calibration', url: driver.calibration_cert_url, exp: driver.calibration_expiry_date},
+          {name: 'Pest Control', url: driver.pest_control_cert_url, exp: null},
+        ]
+      : [];
+
+    const docsUploadedCount = vehicleDocChecks.filter((d) => Boolean(d.url)).length;
+    const docsTotalCount = vehicleDocChecks.length;
+    const missingDocs = vehicleDocChecks.filter((d) => !d.url).map((d) => d.name);
+
+    let nearestExpiry: {title: string; expiryDate: string; daysRemaining: number} | null = null;
+    for (const d of vehicleDocChecks) {
+      if (!d.exp) continue;
+      const expMs = new Date(d.exp).getTime();
+      if (Number.isNaN(expMs)) continue;
+      const daysRemaining = Math.ceil((expMs - nowMs) / (1000 * 60 * 60 * 24));
+      const expiryDate = new Date(d.exp).toISOString().slice(0, 10);
+      if (!nearestExpiry || daysRemaining < nearestExpiry.daysRemaining) {
+        nearestExpiry = {title: d.name, expiryDate, daysRemaining};
+      }
+      if (daysRemaining <= 30 && !complianceAlerts.some((a) => a.title === d.name)) {
+        complianceAlerts.push({
+          documentType: d.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+          title: d.name,
+          expiryDate,
+          daysRemaining,
+          status: daysRemaining <= 0 ? 'EXPIRED' : 'EXPIRING_SOON',
+        });
+      }
+    }
+
+    const reeferUnit = [driver.reefer_make, driver.reefer_model]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
 
     return {
       dutyStatus,
@@ -382,7 +450,17 @@ export class DriverService {
         ? {
           vehicleId: driver.assigned_vehicle_id,
           vehicleNumber: driver.registration_number,
-          vehicleClass: driver.vehicle_class,
+          vehicleClass: driver.vehicle_class_code_str || driver.vehicle_class,
+          reeferUnit: reeferUnit || null,
+          payloadCapacityKg: driver.payload_capacity_kg ? Number(driver.payload_capacity_kg) : null,
+          minTempC: driver.min_temp_c !== null && driver.min_temp_c !== undefined ? Number(driver.min_temp_c) : null,
+          maxTempC: driver.max_temp_c !== null && driver.max_temp_c !== undefined ? Number(driver.max_temp_c) : null,
+          hasDoorSensor: Boolean(driver.has_door_sensor),
+          kycStatus: driver.vehicle_kyc_status || null,
+          docsUploadedCount,
+          docsTotalCount,
+          missingDocs,
+          nearestExpiry,
         }
         : null,
 
