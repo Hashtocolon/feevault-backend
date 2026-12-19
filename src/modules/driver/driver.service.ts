@@ -11460,15 +11460,28 @@ export class DriverService {
           [ref, String(trip.id)],
         );
         if (existingSettle.rowCount === 0) {
+          const grossInr = baseFreightInr + reeferInr + tollsInr;
+          const commInr = Math.round(grossInr * 0.12 * 100) / 100;
+          const tdsInr = Math.round(grossInr * 0.01 * 100) / 100;
+          const totalDedInr = Math.round((commInr + tdsInr) * 100) / 100;
+          const netPayInr = Math.round((grossInr - totalDedInr) * 100) / 100;
           await this.db.query(
             `INSERT INTO public.trip_settlements (
                id, settlement_id, trip_id, driver_user_id, fleet_owner_user_id,
                route, base_freight_inr, reefer_surcharge_inr, approved_tolls_inr,
+               approved_expenses_inr, detention_compensation_inr, temp_compliance_bonus_inr,
+               gross_earnings_inr, platform_commission_inr, tds_inr,
+               fuel_advance_deducted_inr, disputed_hold_amount_inr,
+               total_deductions_inr, net_payable_inr,
                payout_status, completed_at, created_at, updated_at
              ) VALUES (
                gen_random_uuid(), gen_random_uuid(), $1, $2::uuid, $3::uuid,
                $4, $5, $6, $7,
-               'SCHEDULED', $8, NOW(), NOW()
+               0, 0, 0,
+               $8, $9, $10,
+               0, 0,
+               $11, $12,
+               'SCHEDULED', $13, NOW(), NOW()
              )`,
             [
               ref,
@@ -11478,6 +11491,11 @@ export class DriverService {
               baseFreightInr,
               reeferInr,
               tollsInr,
+              grossInr,
+              commInr,
+              tdsInr,
+              totalDedInr,
+              netPayInr,
               finalSubmitDate,
             ],
           );
