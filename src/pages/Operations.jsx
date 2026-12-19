@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download, Plus, Package, Truck, Gauge, Clock, RefreshCw, AlertTriangle, Phone,
   UserCheck, FileWarning, Thermometer, WifiOff, BellRing, Settings2, Repeat, CheckCircle2,
@@ -29,6 +29,7 @@ export function Dashboard() {
   const [trips, setTrips] = useState([]);
   const [queue, setQueue] = useState([]);
   const [focusRef, setFocusRef] = useState(null);
+  const mapCardRef = useRef(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -108,7 +109,17 @@ export function Dashboard() {
         ? <Button size="sm" variant="danger" onClick={() => go('alerts')}>Resolve</Button>
         : (
           <div className="row-actions">
-            <Button size="sm" onClick={() => setFocusRef(r.id)}>Map</Button>
+            <Button
+              size="sm"
+              variant={focusRef === r.id ? 'primary' : undefined}
+              onClick={() => {
+                setFocusRef(r.id);
+                mapCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                toast(`Focused ${r.id} on map`);
+              }}
+            >
+              Map
+            </Button>
             <Button size="sm" onClick={() => openDetail(r.raw || r.id)}>View</Button>
           </div>
         ),
@@ -135,19 +146,43 @@ export function Dashboard() {
       ]} />
 
       <div className="grid two-col">
-        <Card title="Live reefer network" subtitle="Real driver GPS positions · refreshed every 10 s" actions={<Badge tone="green">Live</Badge>}>
-          <RouteMap
-            height={330}
-            trips={trips}
-            selectedTrip={activeFocus}
-            label={activeFocus ? `${activeFocus.tripReference} · ${activeFocus.vehicleNumber || 'Truck'} · ${activeFocus.status}` : 'Waiting for active trip'}
-          />
-          <div style={{ display: 'flex', gap: 18, marginTop: 14, fontSize: 13, flexWrap: 'wrap' }}>
-            <span className="muted">Temperature health</span>
-            <Badge tone="green">{healthyCount} healthy</Badge>
-            <Badge tone="red">{breachCount} critical</Badge>
-          </div>
-        </Card>
+        <div ref={mapCardRef}>
+          <Card title="Live reefer network" subtitle="Driver GPS + route corridor · auto-syncs every 10 s" actions={<Badge tone="green">Live</Badge>}>
+            <RouteMap
+              height={340}
+              trips={trips}
+              selectedTrip={activeFocus}
+              label={activeFocus ? `${activeFocus.tripReference} · ${activeFocus.vehicleNumber || 'Truck'} · ${activeFocus.status}` : 'Waiting for active trip'}
+            />
+            {activeFocus && (
+              <div style={{
+                marginTop: 12,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--tint, #f8fafc)',
+                border: '1px solid var(--line, #e2e8f0)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+                fontSize: 12.5,
+              }}>
+                <div>
+                  <b>{activeFocus.tripReference}</b> · {activeFocus.customer || 'Customer'}
+                  {activeFocus.companyName ? ` (${activeFocus.companyName})` : ''}
+                  <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                    {activeFocus.driverName || 'Driver'} · {activeFocus.vehicleNumber || '—'} · Source: {activeFocus.source || 'Driver GPS'}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Badge tone="green">{healthyCount} healthy</Badge>
+                  <Badge tone={breachCount > 0 ? 'red' : 'blue'}>{breachCount} critical</Badge>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
 
         <Card title="Urgent action queue" subtitle={`${queue.length} live alerts`}
           actions={<Button size="sm" variant="ghost" onClick={() => go('alerts')}>View all <ArrowRight size={13} /></Button>}>

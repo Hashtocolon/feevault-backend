@@ -153,9 +153,13 @@ export default function RouteMap({
     }
 
     const fitKey = `${activeFocus?.tripReference || ''}:${list.map((t) => t.tripReference).join(',')}`;
-    if (bounds.length > 0 && fitKey !== lastFitKeyRef.current) {
+    if (fitKey !== lastFitKeyRef.current) {
       lastFitKeyRef.current = fitKey;
-      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
+      if (selectedTrip && selectedTrip.lat != null && selectedTrip.lng != null && selectedTrip.originLat == null) {
+        map.setView([selectedTrip.lat, selectedTrip.lng], 12, { animate: true });
+      } else if (bounds.length > 0) {
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
+      }
     }
   }, [trips, selectedTrip]);
 
@@ -173,19 +177,20 @@ export default function RouteMap({
       <div
         style={{
           position: 'absolute',
-          left: 12,
-          bottom: 12,
+          right: 12,
+          top: 12,
           zIndex: 500,
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          padding: '5px 10px',
+          padding: '6px 12px',
           borderRadius: 999,
-          background: 'rgba(15, 23, 42, 0.82)',
+          background: 'rgba(15, 23, 42, 0.84)',
           color: '#fff',
           fontSize: 11,
           fontWeight: 700,
           backdropFilter: 'blur(6px)',
+          boxShadow: '0 4px 12px rgba(15, 23, 42, 0.2)',
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

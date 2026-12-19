@@ -360,7 +360,7 @@ td .sec { display: block; color: var(--muted); font-size: 11.5px; }
 /* ---------- Map ---------- */
 .map {
   position: relative; border-radius: 12px; overflow: hidden; background: var(--tint);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line); isolation: isolate; z-index: 1;
 }
 .map svg { display: block; width: 100%; height: 100%; }
 .map-tag {
@@ -396,7 +396,8 @@ td .sec { display: block; color: var(--muted); font-size: 11.5px; }
 
 /* ---------- Modal ---------- */
 .modal-bg {
-  position: fixed; inset: 0; z-index: 60; background: rgba(20, 32, 51, 0.4);
+  position: fixed; inset: 0; z-index: 2000; background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center; padding: 18px; animation: bgin 0.15s ease;
 }
 @keyframes bgin { from { opacity: 0; } }
