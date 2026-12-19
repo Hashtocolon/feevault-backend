@@ -11549,9 +11549,10 @@ export class DriverService {
           [ref, String(trip.id)],
         );
         if (existingSettle.rowCount === 0) {
-          const grossInr = baseFreightInr + reeferInr + tollsInr;
-          const commInr = Math.round(grossInr * 0.12 * 100) / 100;
-          const tdsInr = Math.round(grossInr * 0.01 * 100) / 100;
+          const commissionableInr = baseFreightInr + reeferInr;
+          const grossInr = commissionableInr + tollsInr;
+          const commInr = Math.round(commissionableInr * 0.12 * 100) / 100;
+          const tdsInr = Math.round(commissionableInr * 0.01 * 100) / 100;
           const totalDedInr = Math.round((commInr + tdsInr) * 100) / 100;
           const netPayInr = Math.round((grossInr - totalDedInr) * 100) / 100;
           await this.db.query(
