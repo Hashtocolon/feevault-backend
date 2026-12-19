@@ -63,15 +63,10 @@ export default function AuthScreen({ onAuth }) {
           </div>
         ) : (
           <form className="auth-form" onSubmit={submit} noValidate>
-            <div style={{ marginBottom: 16, textAlign: 'center' }}>
+            <div style={{ marginBottom: 18, textAlign: 'center' }}>
               <b style={{ fontSize: 15, color: 'var(--ink)' }}>
-                {!hasAdmin ? 'Create First Admin Account' : 'Admin Sign In'}
+                {!hasAdmin ? 'Create Admin Account' : 'Admin Sign In'}
               </b>
-              <p className="muted small" style={{ margin: '4px 0 0' }}>
-                {!hasAdmin
-                  ? 'Initial setup — registration closes automatically after this account.'
-                  : 'Enter your administrator email and password.'}
-              </p>
             </div>
 
             {mode === 'signup' && (
@@ -113,7 +108,6 @@ export default function AuthScreen({ onAuth }) {
               {mode === 'login' ? 'Sign in' : 'Create admin & open dashboard'}
               {!busy && <ArrowRight size={16} />}
             </button>
-            <div className="auth-fine">Zoopp Control Tower · Live Backend Auth</div>
           </form>
         )}
       </div>
