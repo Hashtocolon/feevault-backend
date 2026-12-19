@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-// Live interactive Leaflet map showing Pickup, Drop, Route Line & moving Truck GPS.
+// Live interactive Leaflet map showing Pickup, Drop, real road route & moving Truck GPS.
 export default function RouteMap({
   height = 330,
   label,
@@ -11,6 +11,62 @@ export default function RouteMap({
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
   const lastFitKeyRef = useRef('');
+  const routeCacheRef = useRef(new Map());
+  const [roadCoords, setRoadCoords] = useState(null);
+
+  const list = trips.length > 0 ? trips : selectedTrip ? [selectedTrip] : [];
+  const activeFocus =
+    selectedTrip ||
+    list.find((t) => t.originLat != null && t.destLat != null) ||
+    list[0] ||
+    null;
+
+  const hasOriginDest =
+    activeFocus &&
+    activeFocus.originLat != null &&
+    activeFocus.originLng != null &&
+    activeFocus.destLat != null &&
+    activeFocus.destLng != null;
+
+  const routeKey = hasOriginDest
+    ? `${activeFocus.originLat},${activeFocus.originLng}->${activeFocus.destLat},${activeFocus.destLng}`
+    : '';
+
+  // Fetch real road-following route geometry from OSRM (cached per origin->dest)
+  useEffect(() => {
+    if (!routeKey) {
+      setRoadCoords(null);
+      return;
+    }
+    const cached = routeCacheRef.current.get(routeKey);
+    if (cached) {
+      setRoadCoords(cached);
+      return;
+    }
+
+    let cancelled = false;
+    const url = `https://router.project-osrm.org/route/v1/driving/${activeFocus.originLng},${activeFocus.originLat};${activeFocus.destLng},${activeFocus.destLat}?overview=full&geometries=geojson`;
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length > 1) {
+          const latLngs = coords.map(([lng, lat]) => [lat, lng]);
+          routeCacheRef.current.set(routeKey, latLngs);
+          setRoadCoords(latLngs);
+        } else {
+          setRoadCoords(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRoadCoords(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routeKey, activeFocus?.originLat, activeFocus?.originLng, activeFocus?.destLat, activeFocus?.destLng]);
 
   useEffect(() => {
     const L = window.L;
@@ -44,55 +100,31 @@ export default function RouteMap({
 
     layer.clearLayers();
 
-    const list = trips.length > 0 ? trips : selectedTrip ? [selectedTrip] : [];
     const bounds = [];
-    const activeFocus = selectedTrip || list.find((t) => t.originLat != null && t.destLat != null) || list[0];
 
-    if (
-      activeFocus &&
-      activeFocus.originLat != null &&
-      activeFocus.originLng != null &&
-      activeFocus.destLat != null &&
-      activeFocus.destLng != null
-    ) {
+    if (hasOriginDest) {
       const origin = [activeFocus.originLat, activeFocus.originLng];
       const dest = [activeFocus.destLat, activeFocus.destLng];
-      const hasTruckPos = activeFocus.lat != null && activeFocus.lng != null;
-      const truckPos = hasTruckPos ? [activeFocus.lat, activeFocus.lng] : null;
-      bounds.push(origin, dest);
-      if (truckPos) bounds.push(truckPos);
+      const path = Array.isArray(roadCoords) && roadCoords.length > 1 ? roadCoords : [origin, dest];
+      bounds.push(...path);
 
-      // Planned corridor guide line (Pickup -> Drop)
-      L.polyline([origin, dest], {
-        color: '#94a3b8',
-        weight: 2.5,
-        dashArray: '4 6',
-        opacity: 0.45,
+      // Soft outer glow under road route
+      L.polyline(path, {
+        color: '#6F03A6',
+        weight: 9,
+        opacity: 0.18,
+        lineJoin: 'round',
+        lineCap: 'round',
       }).addTo(layer);
 
-      if (truckPos) {
-        // Traveled leg: Pickup -> Live Truck
-        L.polyline([origin, truckPos], {
-          color: '#059669',
-          weight: 4,
-          opacity: 0.9,
-        }).addTo(layer);
-
-        // Remaining leg: Live Truck -> Drop
-        L.polyline([truckPos, dest], {
-          color: '#2563eb',
-          weight: 3.5,
-          dashArray: '8 6',
-          opacity: 0.92,
-        }).addTo(layer);
-      } else {
-        L.polyline([origin, dest], {
-          color: '#0ea5e9',
-          weight: 4,
-          dashArray: '8 6',
-          opacity: 0.9,
-        }).addTo(layer);
-      }
+      // Crisp road-following route line (Zoopp Purple -> Royal Blue road corridor)
+      L.polyline(path, {
+        color: '#6F03A6',
+        weight: 4.5,
+        opacity: 0.92,
+        lineJoin: 'round',
+        lineCap: 'round',
+      }).addTo(layer);
 
       const pickupIcon = L.divIcon({
         className: 'zoop-pin-pickup',
@@ -152,7 +184,7 @@ export default function RouteMap({
         .addTo(layer);
     }
 
-    const fitKey = `${activeFocus?.tripReference || ''}:${list.map((t) => t.tripReference).join(',')}`;
+    const fitKey = `${activeFocus?.tripReference || ''}:${roadCoords ? 'road' : 'line'}:${list.map((t) => t.tripReference).join(',')}`;
     if (fitKey !== lastFitKeyRef.current) {
       lastFitKeyRef.current = fitKey;
       if (selectedTrip && selectedTrip.lat != null && selectedTrip.lng != null && selectedTrip.originLat == null) {
@@ -161,7 +193,7 @@ export default function RouteMap({
         map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
       }
     }
-  }, [trips, selectedTrip]);
+  }, [trips, selectedTrip, roadCoords, hasOriginDest, activeFocus]);
 
   return (
     <div className="map" style={{ height, position: 'relative' }}>
@@ -197,7 +229,10 @@ export default function RouteMap({
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#16a34a' }} /> Pickup
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span>🚛</span> Live Truck
+          <span style={{ width: 12, height: 3, borderRadius: 2, background: '#a855f7' }} /> Road Route
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span>🚛</span> Truck
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2563eb' }} /> Drop
