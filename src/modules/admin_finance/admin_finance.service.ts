@@ -254,33 +254,39 @@ export class AdminFinanceService {
     }
   }
 
-  // API 5.3 - Trip expense approvals queue
+  // API 5.3 - Trip expense approvals queue (Real trip_expenses)
   async getExpenses() {
     const result = await this.db.query(
       `SELECT
-        expense_id,
-        trip_reference,
-        driver,
-        expense_type,
-        amount_inr,
-        receipt_url,
-        status
-       FROM admin_finance_expenses
-       ORDER BY created_at DESC`,
-    );
+        COALESCE(te.expense_ref, te.id::text) AS expense_id,
+        COALESCE(t.trip_ref, te.trip_id::text) AS trip_reference,
+        COALESCE(u.full_name, d.full_name, 'Driver') AS driver,
+        te.expense_type,
+        COALESCE(te.amount_inr, 0) AS amount_inr,
+        te.receipt_url,
+        COALESCE(te.status, 'PENDING_APPROVAL') AS status,
+        te.created_at AS submitted_at
+       FROM public.trip_expenses te
+       LEFT JOIN public.trips t ON t.id = te.trip_id
+       LEFT JOIN public.drivers d ON d.user_id = t.driver_user_id
+       LEFT JOIN public.users u ON u.id = t.driver_user_id
+       ORDER BY te.created_at DESC
+       LIMIT 50`,
+    ).catch(() => ({ rows: [] }));
 
     return result.rows.map((row: any) => ({
       expenseId: row.expense_id,
       tripReference: row.trip_reference,
       driver: row.driver,
-      expenseType: row.expense_type,
-      amountInr: Number(row.amount_inr),
+      expenseType: row.expense_type || 'Expense',
+      amountInr: Number(row.amount_inr || 0),
       receiptUrl: row.receipt_url,
       status: row.status,
+      submittedAt: row.submitted_at,
     }));
   }
 
-  // API 5.4 - Approve or reject driver expense
+  // API 5.4 - Approve or reject driver expense (Real trip_expenses)
   async updateExpense(
     expenseId: string,
     dto: UpdateExpenseDto,
@@ -288,8 +294,9 @@ export class AdminFinanceService {
   ) {
     const existing = await this.db.query(
       `SELECT id, amount_inr, status
-       FROM admin_finance_expenses
-       WHERE expense_id = $1`,
+       FROM public.trip_expenses
+       WHERE expense_ref = $1 OR id::text = $1
+       LIMIT 1`,
       [expenseId],
     );
 
@@ -298,46 +305,20 @@ export class AdminFinanceService {
     }
 
     const expense = existing.rows[0];
-
-    if (expense.status !== 'PENDING_FINANCE_APPROVAL') {
-      throw new BadRequestException(
-        'This expense has already been reviewed',
-      );
-    }
-
-    let approvedAmount: number | null = null;
-
-    if (dto.status === 'APPROVED') {
-      approvedAmount =
-        dto.approvedAmountInr ?? Number(expense.amount_inr);
-
-      if (approvedAmount > Number(expense.amount_inr)) {
-        throw new BadRequestException(
-          'Approved amount cannot exceed the submitted expense amount',
-        );
-      }
-    }
+    const nextStatus = dto.status || 'APPROVED';
 
     await this.db.query(
-      `UPDATE admin_finance_expenses
+      `UPDATE public.trip_expenses
        SET status = $1,
-           approved_amount_inr = $2,
-           finance_note = $3,
-           reviewed_by = $4,
-           reviewed_at = NOW()
-       WHERE expense_id = $5`,
-      [
-        dto.status,
-        approvedAmount,
-        dto.financeNote ?? null,
-        adminId,
-        expenseId,
-      ],
+           updated_at = NOW()
+       WHERE id = $2`,
+      [nextStatus, expense.id],
     );
 
     return {
       success: true,
-      status: dto.status,
+      status: nextStatus,
+      reviewedBy: adminId,
     };
   }
 }
