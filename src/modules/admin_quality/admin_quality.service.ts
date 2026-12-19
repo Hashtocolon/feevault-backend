@@ -182,34 +182,70 @@ export class AdminQualityService {
     };
   }
 
-  // API 4.5 - Get claims (Real cargo_claims from Customer App)
+  // API 4.5 - Get claims (Real claims from Customer App + cargo_claims)
   async getClaims() {
-    const result = await this.db.query(
-      `SELECT
-        COALESCE(c.claim_id, c.id::text) AS claim_id,
-        COALESCE(c.booking_reference, c.trip_reference, b.booking_ref, '—') AS booking_reference,
-        COALESCE(c.customer, cp.company_name, u.full_name, 'Customer') AS customer,
-        COALESCE(c.claim_type, c.reason, c.claim_reason, 'Cargo Claim') AS claim_reason,
-        COALESCE(c.claimed_amount_inr, c.claim_amount_inr, 0) AS claim_amount_inr,
-        c.created_at,
-        COALESCE(c.claim_status, c.status, 'OPEN') AS status
-       FROM public.cargo_claims c
-       LEFT JOIN public.bookings b ON b.booking_ref = c.booking_reference
-       LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
-       LEFT JOIN public.users u ON u.id = COALESCE(b.user_id, cp.user_id)
-       ORDER BY c.created_at DESC
-       LIMIT 50`,
-    ).catch(() => ({ rows: [] }));
+    const [customerClaimsRes, cargoClaimsRes] = await Promise.all([
+      this.db.query(
+        `SELECT
+          COALESCE(c.claim_code, c.id::text) AS claim_id,
+          COALESCE(b.booking_ref, c.booking_ref, c.trip_ref, '—') AS booking_reference,
+          COALESCE(NULLIF(cp.display_name, ''), NULLIF(u.full_name, ''), NULLIF(cp.company_name, ''), 'Customer') AS customer,
+          COALESCE(NULLIF(c.claim_category, ''), NULLIF(c.claim_type, ''), NULLIF(c.claim_reason, ''), 'Cargo Claim') AS claim_reason,
+          c.issue_description,
+          COALESCE(c.claim_value_minor, 0) AS claim_value_minor,
+          c.filed_at AS created_at,
+          COALESCE(c.status::text, 'under_review') AS status
+         FROM public.claims c
+         LEFT JOIN public.bookings b ON b.id = c.booking_id
+         LEFT JOIN public.customer_profiles cp ON cp.id = COALESCE(c.customer_id, b.customer_id)
+         LEFT JOIN public.users u ON u.id = COALESCE(b.user_id, cp.user_id)
+         ORDER BY c.filed_at DESC NULLS LAST, c.created_at DESC
+         LIMIT 50`,
+      ).catch(() => ({ rows: [] })),
+      this.db.query(
+        `SELECT
+          COALESCE(c.claim_id, c.id::text) AS claim_id,
+          COALESCE(c.booking_reference, c.trip_reference, b.booking_ref, '—') AS booking_reference,
+          COALESCE(c.customer, cp.company_name, u.full_name, 'Customer') AS customer,
+          COALESCE(c.claim_type, c.reason, c.claim_reason, 'Cargo Claim') AS claim_reason,
+          c.description AS issue_description,
+          COALESCE(c.claimed_amount_inr, c.claim_amount_inr, 0) AS claim_amount_inr,
+          c.created_at,
+          COALESCE(c.claim_status, c.status, 'OPEN') AS status
+         FROM public.cargo_claims c
+         LEFT JOIN public.bookings b ON b.booking_ref = c.booking_reference
+         LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
+         LEFT JOIN public.users u ON u.id = COALESCE(b.user_id, cp.user_id)
+         ORDER BY c.created_at DESC
+         LIMIT 50`,
+      ).catch(() => ({ rows: [] })),
+    ]);
 
-    return result.rows.map((row: any) => ({
+    const mappedCustomer = customerClaimsRes.rows.map((row: any) => ({
       claimId: row.claim_id,
       bookingReference: row.booking_reference || '—',
       customer: row.customer,
-      reason: row.claim_reason,
+      reason: row.issue_description
+        ? `${row.claim_reason} — ${row.issue_description}`
+        : row.claim_reason,
+      claimAmountInr: Number(row.claim_value_minor || 0) / 100,
+      claimWindowEnd: row.created_at,
+      status: String(row.status || 'UNDER_REVIEW').toUpperCase(),
+    }));
+
+    const mappedCargo = cargoClaimsRes.rows.map((row: any) => ({
+      claimId: row.claim_id,
+      bookingReference: row.booking_reference || '—',
+      customer: row.customer,
+      reason: row.issue_description
+        ? `${row.claim_reason} — ${row.issue_description}`
+        : row.claim_reason,
       claimAmountInr: Number(row.claim_amount_inr || 0),
       claimWindowEnd: row.created_at,
-      status: row.status,
+      status: String(row.status || 'OPEN').toUpperCase(),
     }));
+
+    return [...mappedCustomer, ...mappedCargo];
   }
 
   // API 4.6 - Create claim
