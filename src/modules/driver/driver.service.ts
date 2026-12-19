@@ -15,6 +15,7 @@ import { randomUUID, createHash } from 'crypto';
 
 import { DatabaseService } from '../../database/database.service';
 import { sendDriverFcmPush } from './firebase-push';
+import { RtcTokenBuilder, RtcRole } from 'agora-token';
 
 import { SubmitBankDetailsDto } from './dto/submit-bank-details.dto';
 import { SubmitBackgroundCheckDto } from './dto/submit-background-check.dto';
@@ -14634,6 +14635,204 @@ export class DriverService {
     return {
       totalRatings: Number(res.rows[0]?.total_ratings || 0),
       averageRating: Number(res.rows[0]?.average_rating || 5.0),
+    };
+  }
+
+  private async resolveTripForComms(userId: string, tripId: string) {
+    const res = await this.db.query(
+      `SELECT
+         t.id AS trip_id,
+         t.trip_ref,
+         t.booking_id,
+         t.status AS trip_status,
+         b.booking_ref,
+         b.status AS booking_status,
+         COALESCE(u.full_name, b.shipper_contact_name, 'Customer') AS customer_name,
+         COALESCE(u.phone_number, b.shipper_contact_phone) AS customer_phone,
+         u.id AS customer_user_id
+       FROM public.trips t
+       LEFT JOIN public.bookings b ON b.id = t.booking_id
+       LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
+       LEFT JOIN public.users u ON u.id = COALESCE(b.customer_user_id, cp.user_id)
+       WHERE (t.trip_ref = $1 OR t.id::text = $1)
+         AND t.driver_user_id = $2::uuid
+       LIMIT 1`,
+      [tripId, userId],
+    );
+    if (!res.rows.length) {
+      throw new NotFoundException('Trip not found for this driver');
+    }
+    return res.rows[0];
+  }
+
+  async getTripChatMessages(
+    userId: string,
+    tripId: string,
+    markRead = false,
+  ) {
+    const row = await this.resolveTripForComms(userId, tripId);
+    if (!row.booking_id) {
+      return {
+        tripId: row.trip_ref || row.trip_id,
+        customerName: row.customer_name,
+        customerPhone: row.customer_phone || null,
+        canSend: false,
+        unreadCount: 0,
+        messages: [],
+      };
+    }
+
+    const canSend = ![
+      'cancelled',
+      'failed_delivery',
+      'delivered',
+      'completed',
+    ].includes(String(row.booking_status || '').toLowerCase());
+
+    const msgRes = await this.db.query(
+      `SELECT
+         m.id AS "messageId",
+         LOWER(m.sender_type) AS sender,
+         CASE
+           WHEN LOWER(m.sender_type) = 'driver' THEN 'You'
+           ELSE COALESCE(u.full_name, $2, 'Customer')
+         END AS "senderName",
+         m.message_text AS text,
+         m.sent_at AS "sentAt",
+         m.read_at AS "readAt"
+       FROM public.trip_chat_messages m
+       LEFT JOIN public.users u ON u.id = m.sender_id
+       WHERE m.booking_id = $1
+       ORDER BY m.sent_at ASC
+       LIMIT 100`,
+      [row.booking_id, row.customer_name],
+    );
+
+    const unreadRes = await this.db.query(
+      `SELECT count(*)::int AS cnt
+       FROM public.trip_chat_messages
+       WHERE booking_id = $1
+         AND LOWER(sender_type) = 'customer'
+         AND read_at IS NULL`,
+      [row.booking_id],
+    );
+
+    if (markRead && (unreadRes.rows[0]?.cnt ?? 0) > 0) {
+      await this.db.query(
+        `UPDATE public.trip_chat_messages
+         SET read_at = NOW()
+         WHERE booking_id = $1
+           AND LOWER(sender_type) = 'customer'
+           AND read_at IS NULL`,
+        [row.booking_id],
+      ).catch(() => {});
+    }
+
+    return {
+      tripId: row.trip_ref || row.trip_id,
+      bookingId: row.booking_id,
+      customerName: row.customer_name,
+      customerPhone: row.customer_phone || null,
+      canSend,
+      unreadCount: markRead ? 0 : (unreadRes.rows[0]?.cnt ?? 0),
+      messages: msgRes.rows,
+    };
+  }
+
+  async sendTripChatMessage(
+    userId: string,
+    tripId: string,
+    text: string,
+    clientMessageId?: string,
+  ) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) {
+      throw new BadRequestException('Message text is required.');
+    }
+    if (cleanText.length > 1000) {
+      throw new BadRequestException('Message cannot exceed 1000 characters.');
+    }
+
+    const row = await this.resolveTripForComms(userId, tripId);
+    if (!row.booking_id) {
+      throw new ConflictException('No booking linked to this trip.');
+    }
+    if (
+      ['cancelled', 'failed_delivery', 'delivered', 'completed'].includes(
+        String(row.booking_status || '').toLowerCase(),
+      )
+    ) {
+      throw new ConflictException('Chat is read-only after delivery or cancellation.');
+    }
+
+    const res = await this.db.query(
+      `INSERT INTO public.trip_chat_messages
+         (booking_id, sender_type, sender_id, message_text, client_message_id)
+       VALUES ($1, 'driver', $2::uuid, $3, $4)
+       ON CONFLICT (booking_id, sender_id, client_message_id)
+       WHERE client_message_id IS NOT NULL
+       DO UPDATE SET message_text = EXCLUDED.message_text
+       RETURNING id, sent_at`,
+      [row.booking_id, userId, cleanText, clientMessageId || null],
+    );
+
+    return {
+      messageId: res.rows[0].id,
+      status: 'sent',
+      sentAt: res.rows[0].sent_at,
+    };
+  }
+
+  async generateDriverAgoraToken(userId: string, tripId: string) {
+    const row = await this.resolveTripForComms(userId, tripId);
+    const ref = row.booking_ref || row.booking_id || row.trip_ref || tripId;
+    const channelName = (
+      'call_trip_' + String(ref).replace(/[^a-zA-Z0-9]/g, '')
+    ).slice(0, 64);
+
+    const getAgoraUid = (id: string) => {
+      const hash = createHash('sha256').update(String(id)).digest();
+      return (hash.readUInt32BE(0) % 2147483647) || 1;
+    };
+
+    const uid = getAgoraUid(userId);
+    const peerUid = row.customer_user_id ? getAgoraUid(row.customer_user_id) : 0;
+    const appId = process.env.AGORA_APP_ID || '';
+    const appCertificate = process.env.AGORA_APP_CERTIFICATE || '';
+    const expiresInSeconds = 3600;
+
+    if (!appId || !appCertificate) {
+      return {
+        customerName: row.customer_name,
+        customerPhone: row.customer_phone || null,
+        agoraAppId: null,
+        channelName,
+        rtcToken: null,
+        uid,
+        peerUid,
+        expiresInSeconds,
+      };
+    }
+
+    const rtcToken = RtcTokenBuilder.buildTokenWithUid(
+      appId,
+      appCertificate,
+      channelName,
+      uid,
+      RtcRole.PUBLISHER,
+      expiresInSeconds,
+      expiresInSeconds,
+    );
+
+    return {
+      customerName: row.customer_name,
+      customerPhone: row.customer_phone || null,
+      agoraAppId: appId,
+      channelName,
+      rtcToken,
+      uid,
+      peerUid,
+      expiresInSeconds,
     };
   }
 }

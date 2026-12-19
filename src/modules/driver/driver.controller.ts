@@ -1942,5 +1942,51 @@ export class DriverController {
       data,
     };
   }
+
+  @Get('trips/:tripId/chat/messages')
+  @UseGuards(JwtAuthGuard)
+  async getTripChatMessages(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Query('markRead') markRead?: string,
+  ) {
+    const data = await this.driverService.getTripChatMessages(
+      userId,
+      tripId,
+      markRead === 'true',
+    );
+    return { success: true, data };
+  }
+
+  @Post('trips/:tripId/chat/messages')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async sendTripChatMessage(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+    @Body() body: { text?: string; clientMessageId?: string },
+  ) {
+    const data = await this.driverService.sendTripChatMessage(
+      userId,
+      tripId,
+      body?.text || '',
+      body?.clientMessageId,
+    );
+    return { success: true, data };
+  }
+
+  @Post('trips/:tripId/call/token')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async generateDriverCallToken(
+    @CurrentUser('userId') userId: string,
+    @Param('tripId') tripId: string,
+  ) {
+    const data = await this.driverService.generateDriverAgoraToken(
+      userId,
+      tripId,
+    );
+    return { success: true, data };
+  }
 }
 
