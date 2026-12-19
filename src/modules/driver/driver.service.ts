@@ -13997,7 +13997,7 @@ export class DriverService {
     }
 
     const row = tripRes.rows[0];
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
     await this.db.query(`
@@ -14254,7 +14254,7 @@ export class DriverService {
     }
 
     const row = tripRes.rows[0];
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     await this.db.query(`
@@ -14392,7 +14392,7 @@ export class DriverService {
     body: any,
   ) {
     const tripRes = await this.db.query(
-      `SELECT t.id, t.delivery_outcome, t.receiver_otp_verified
+      `SELECT t.id, t.booking_id, t.delivery_outcome, t.receiver_otp_verified
        FROM trips t
        WHERE (t.trip_ref = $1 OR t.trip_id = $1 OR t.id::text = $1)
          AND (
@@ -14429,16 +14429,30 @@ export class DriverService {
         [trip.id, receiverOtp],
       ).catch(() => ({ rows: [] as any[] }));
 
-      if (!otpRow.rows.length) {
+      let bookingOtpMatched = false;
+      if (!otpRow.rows.length && trip.booking_id) {
+        const bOtpRes = await this.db.query(
+          `SELECT id FROM consignee_otp_verifications
+           WHERE booking_id = $1 AND otp = $2
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [trip.booking_id, receiverOtp],
+        ).catch(() => ({ rows: [] as any[] }));
+        bookingOtpMatched = bOtpRes.rows.length > 0;
+      }
+
+      if (!otpRow.rows.length && !bookingOtpMatched) {
         throw new BadRequestException(
           'Invalid or expired receiver OTP. Request a new OTP via /delivery/send-otp or use signature/refused-to-sign fallback.',
         );
       }
 
-      await this.db.query(
-        `UPDATE trip_delivery_otps SET verified_at = NOW() WHERE id = $1`,
-        [otpRow.rows[0].id],
-      ).catch(() => {});
+      if (otpRow.rows.length) {
+        await this.db.query(
+          `UPDATE trip_delivery_otps SET verified_at = NOW() WHERE id = $1`,
+          [otpRow.rows[0].id],
+        ).catch(() => {});
+      }
 
       await this.db.query(
         `UPDATE trips SET receiver_otp_verified = TRUE, updated_at = NOW() WHERE id = $1`,
