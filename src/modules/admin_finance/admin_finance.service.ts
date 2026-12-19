@@ -39,10 +39,10 @@ export class AdminFinanceService {
         COALESCE(b.fare_total_minor, 0) AS fare_total_minor,
         b.fare_lines_json,
         b.created_at,
-        COALESCE(NULLIF(cp.company_name, ''), NULLIF(u.full_name, ''), 'Customer') AS customer_name,
-        COALESCE(cp.customer_type, 'business') AS customer_type,
-        u.phone AS customer_phone,
-        u.email AS customer_email,
+        COALESCE(NULLIF(cp.company_name, ''), NULLIF(cp.display_name, ''), NULLIF(u.full_name, ''), 'Customer') AS customer_name,
+        COALESCE(cp.account_type, 'business') AS customer_type,
+        COALESCE(NULLIF(u.phone, ''), cp.billing_phone) AS customer_phone,
+        COALESCE(NULLIF(u.email, ''), cp.billing_email) AS customer_email,
         COALESCE(vc.class_name, b.vehicle_class, '—') AS vehicle_class,
         COALESCE(d.full_name, 'Unassigned') AS driver_name
        FROM public.bookings b
