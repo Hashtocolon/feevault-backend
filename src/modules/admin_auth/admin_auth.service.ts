@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 
 import { JwtService } from '@nestjs/jwt';
@@ -59,8 +60,20 @@ export class AdminAuthService {
     );
   }
 
+  async getStatus() {
+    const res = await this.db.query(`SELECT COUNT(*)::int AS cnt FROM admin_users`);
+    return { hasAdmin: Number(res.rows[0]?.cnt || 0) > 0 };
+  }
+
   // API 1.1 - Admin Registration
   async register(dto: AdminRegisterDto) {
+    const countRes = await this.db.query(`SELECT COUNT(*)::int AS cnt FROM admin_users`);
+    if (Number(countRes.rows[0]?.cnt || 0) > 0) {
+      throw new ForbiddenException(
+        'Admin registration is closed. Please sign in with credentials from your administrator.',
+      );
+    }
+
     if (dto.password !== dto.confirm) {
       throw new BadRequestException('Passwords do not match');
     }

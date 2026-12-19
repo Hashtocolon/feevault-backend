@@ -22,6 +22,11 @@ export class AdminAuthController {
     private readonly adminAuthService: AdminAuthService,
   ) {}
 
+  @Get('status')
+  getStatus() {
+    return this.adminAuthService.getStatus();
+  }
+
   // API 1.1 - Register
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
