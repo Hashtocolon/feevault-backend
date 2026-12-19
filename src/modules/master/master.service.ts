@@ -366,14 +366,20 @@ export class MasterService {
     if (Number(countRes.rows[0]?.cnt || 0) === 0) {
       await this.db.query(`
         INSERT INTO public.handling_instructions (id, label, sort_order) VALUES
-          ('none', 'No Special Instruction', 1),
-          ('speed_limit_50', 'Fragile Cargo — Max Speed 50 km/h (Eggs / Glass)', 2),
-          ('smooth_driving', 'No Sudden Braking / Smooth Driving', 3),
-          ('continuous_cooling', 'Continuous Reefer Cooling (Do Not Turn Off)', 4),
-          ('no_double_stack', 'Stacking Limit — Do Not Double Stack', 5),
+          ('speed_limit_50', 'Fragile Cargo — Max Speed 50 km/h (e.g. Eggs)', 1),
+          ('smooth_driving', 'No Sudden Braking / Smooth Driving', 2),
+          ('continuous_cooling', 'Continuous Reefer Cooling (Do Not Turn Off)', 3),
+          ('no_double_stack', 'Stacking Limit — Do Not Double Stack', 4),
           ('others', 'Others (Write Custom Instruction)', 99)
         ON CONFLICT (id) DO NOTHING
       `);
+    } else {
+      await this.db.query(`DELETE FROM public.handling_instructions WHERE id = 'none'`);
+      await this.db.query(
+        `UPDATE public.handling_instructions
+         SET label = 'Fragile Cargo — Max Speed 50 km/h (e.g. Eggs)'
+         WHERE id = 'speed_limit_50' AND label LIKE '%Glass%'`,
+      );
     }
 
     const res = await this.db.query(
