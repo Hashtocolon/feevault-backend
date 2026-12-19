@@ -16,38 +16,65 @@ import { AlertRulesDto } from './dto/alert-rules.dto';
 export class AdminQualityService {
   constructor(private readonly db: DatabaseService) {}
 
-  // API 4.1 - Get incidents
+  // API 4.1 - Get incidents (Real driver_sos_incidents + admin_quality_incidents)
   async getIncidents() {
-    const result = await this.db.query(
-      `SELECT
-          incident_ticket_id,
-          trip_reference,
-          incident_type,
-          severity,
-          current_temp,
-          setpoint,
-          duration_minutes,
-          assigned_response,
-          status
-       FROM admin_quality_incidents
-       ORDER BY created_at DESC`,
-    );
+    const [sosRes, adminRes] = await Promise.all([
+      this.db.query(
+        `SELECT
+           s.id::text AS incident_id,
+           COALESCE(t.trip_ref, s.trip_id::text) AS trip_reference,
+           s.incident_type,
+           s.severity,
+           s.description,
+           s.status,
+           s.created_at
+         FROM public.driver_sos_incidents s
+         LEFT JOIN public.trips t ON t.id::text = s.trip_id::text OR t.trip_ref = s.trip_id::text
+         ORDER BY s.created_at DESC
+         LIMIT 25`,
+      ).catch(() => ({ rows: [] })),
+      this.db.query(
+        `SELECT
+            incident_ticket_id,
+            trip_reference,
+            incident_type,
+            severity,
+            current_temp,
+            setpoint,
+            duration_minutes,
+            assigned_response,
+            status
+         FROM admin_quality_incidents
+         ORDER BY created_at DESC
+         LIMIT 25`,
+      ).catch(() => ({ rows: [] })),
+    ]);
 
-    return result.rows.map((row: any) => ({
+    const sosMapped = sosRes.rows.map((row: any) => ({
+      incidentId: row.incident_id,
+      tripReference: row.trip_reference || '—',
+      type: row.incident_type || 'SOS',
+      severity: row.severity || 'HIGH',
+      currentTemp: null,
+      setpoint: null,
+      durationMinutes: null,
+      assignedTo: row.description || 'Ops Desk',
+      status: row.status || 'OPEN',
+    }));
+
+    const adminMapped = adminRes.rows.map((row: any) => ({
       incidentId: row.incident_ticket_id,
       tripReference: row.trip_reference,
       type: row.incident_type,
       severity: row.severity,
-      currentTemp: row.current_temp === null
-        ? null
-        : Number(row.current_temp),
-      setpoint: row.setpoint === null
-        ? null
-        : Number(row.setpoint),
+      currentTemp: row.current_temp === null ? null : Number(row.current_temp),
+      setpoint: row.setpoint === null ? null : Number(row.setpoint),
       durationMinutes: row.duration_minutes,
       assignedTo: row.assigned_response,
       status: row.status,
     }));
+
+    return [...sosMapped, ...adminMapped];
   }
 
   // API 4.2 - Create incident

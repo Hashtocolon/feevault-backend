@@ -6,8 +6,10 @@ import {
   Param,
   Body,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 
 import { AdminJwtAuthGuard } from '../admin_auth/admin-jwt-auth.guard';
 
@@ -27,6 +29,31 @@ export class AdminFinanceController {
   @Get('settlements')
   getSettlements() {
     return this.financeService.getSettlements();
+  }
+
+  @Get('summary-pdf')
+  async downloadFinanceLedgerPdf(@Res() res: Response) {
+    const pdf = await this.financeService.generateSettlementPdf();
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="zoopp-finance-ledger.pdf"',
+    );
+    return res.send(pdf);
+  }
+
+  @Get('settlements/:tripId/pdf')
+  async downloadTripSettlementPdf(
+    @Param('tripId') tripId: string,
+    @Res() res: Response,
+  ) {
+    const pdf = await this.financeService.generateSettlementPdf(tripId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="settlement-${tripId}.pdf"`,
+    );
+    return res.send(pdf);
   }
 
   // API 5.2

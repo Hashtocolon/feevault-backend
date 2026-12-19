@@ -80,4 +80,10 @@ export class AdminOperationsController {
       req.admin.id,
     );
   }
+
+  // API 2.8 - Admin Notifications
+  @Get('notifications')
+  getNotifications() {
+    return this.adminOperationsService.getNotifications();
+  }
 }

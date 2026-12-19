@@ -116,32 +116,37 @@ export class AdminOnboardingService {
     };
   }
 
-  // API 3.3 - List Enterprise Customers
+  // API 3.3 - List Customers (Real customer_profiles + users)
   async getCustomers() {
     const result = await this.db.query(
       `SELECT
-        id,
-        legal_name,
-        gstin,
-        pan,
-        billing_email,
-        credit_limit_inr,
-        payment_terms,
-        utilized_credit_inr,
-        status
-       FROM admin_enterprise_customers
-       ORDER BY created_at DESC`,
+        cp.id,
+        COALESCE(cp.company_name, u.full_name, 'Customer') AS legal_name,
+        cp.gstin,
+        cp.pan_number AS pan,
+        COALESCE(u.email, u.phone_number) AS billing_email,
+        COALESCE(cp.credit_limit_minor, 0) / 100 AS credit_limit_inr,
+        COALESCE(cp.credit_used_minor, 0) / 100 AS utilized_credit_inr,
+        COALESCE(cp.kyc_status, 'ACTIVE') AS status,
+        u.phone_number,
+        (SELECT COUNT(*)::int FROM public.bookings b WHERE b.customer_id = cp.id) AS total_bookings
+       FROM public.customer_profiles cp
+       LEFT JOIN public.users u ON u.id = cp.user_id
+       ORDER BY cp.created_at DESC
+       LIMIT 50`,
     );
 
-    return result.rows.map((customer) => ({
+    return result.rows.map((customer: any) => ({
       customerId: customer.id,
       legalName: customer.legal_name,
-      gstin: customer.gstin,
-      pan: customer.pan,
-      billingEmail: customer.billing_email,
-      creditLimitInr: Number(customer.credit_limit_inr),
-      paymentTerms: customer.payment_terms,
-      utilizedCreditInr: Number(customer.utilized_credit_inr),
+      gstin: customer.gstin || '—',
+      pan: customer.pan || '—',
+      billingEmail: customer.billing_email || customer.phone_number || '—',
+      phone: customer.phone_number || '—',
+      creditLimitInr: Number(customer.credit_limit_inr || 0),
+      paymentTerms: 'Net 15',
+      utilizedCreditInr: Number(customer.utilized_credit_inr || 0),
+      totalBookings: Number(customer.total_bookings || 0),
       status: customer.status,
     }));
   }
@@ -197,31 +202,48 @@ export class AdminOnboardingService {
     }
   }
 
-  // API 3.5 - List Transport Partners
+  // API 3.5 - List Transport Partners (Real drivers + vehicles + users)
   async getPartners() {
     const result = await this.db.query(
       `SELECT
-        id,
-        partner_name,
-        partner_type,
-        pan,
-        bank_account_verified,
-        vehicle_count,
-        active_trips,
-        compliance_status
-       FROM admin_transport_partners
-       ORDER BY created_at DESC`,
+        d.id,
+        d.user_id,
+        COALESCE(u.full_name, d.full_name, 'Driver') AS partner_name,
+        u.phone_number,
+        COALESCE(u.role::text, 'OWNER_CUM_DRIVER') AS partner_type,
+        d.kyc_status,
+        d.duty_status,
+        d.completed_trips_count,
+        d.rating,
+        v.registration_number,
+        COALESCE(v.vehicle_class_code_str, v.vehicle_class::text) AS vehicle_class,
+        (
+          SELECT COUNT(*)::int
+          FROM public.trips t
+          WHERE t.driver_user_id = d.user_id
+            AND t.status NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_DELIVERY')
+        ) AS active_trips
+       FROM public.drivers d
+       LEFT JOIN public.users u ON u.id = d.user_id
+       LEFT JOIN public.vehicles v ON v.id = d.assigned_vehicle_id
+       ORDER BY d.created_at DESC
+       LIMIT 50`,
     );
 
-    return result.rows.map((partner) => ({
+    return result.rows.map((partner: any) => ({
       partnerId: partner.id,
       partnerName: partner.partner_name,
+      phone: partner.phone_number || '—',
       partnerType: partner.partner_type,
-      pan: partner.pan,
-      bankAccountVerified: partner.bank_account_verified,
-      vehicleCount: Number(partner.vehicle_count),
-      activeTrips: Number(partner.active_trips),
-      complianceStatus: partner.compliance_status,
+      vehicleNumber: partner.registration_number || 'Unassigned',
+      vehicleClass: partner.vehicle_class || '—',
+      dutyStatus: partner.duty_status || 'OFFLINE',
+      completedTrips: Number(partner.completed_trips_count || 0),
+      rating: Number(partner.rating || 5.0),
+      bankAccountVerified: partner.kyc_status === 'VERIFIED',
+      vehicleCount: partner.registration_number ? 1 : 0,
+      activeTrips: Number(partner.active_trips || 0),
+      complianceStatus: partner.kyc_status || 'PENDING',
     }));
   }
 
