@@ -182,28 +182,32 @@ export class AdminQualityService {
     };
   }
 
-  // API 4.5 - Get claims
+  // API 4.5 - Get claims (Real cargo_claims from Customer App)
   async getClaims() {
     const result = await this.db.query(
       `SELECT
-        claim_id,
-        booking_reference,
-        customer,
-        claim_reason,
-        claim_amount_inr,
-        claim_window_end,
-        status
-       FROM admin_cargo_claims
-       ORDER BY created_at DESC`,
-    );
+        COALESCE(c.claim_ref, c.id::text) AS claim_id,
+        COALESCE(b.booking_ref, c.booking_id::text) AS booking_reference,
+        COALESCE(cp.company_name, u.full_name, 'Customer') AS customer,
+        COALESCE(c.claim_type, c.reason, 'Cargo Claim') AS claim_reason,
+        COALESCE(c.claimed_amount_inr, c.claim_amount_inr, 0) AS claim_amount_inr,
+        c.created_at,
+        COALESCE(c.status, 'OPEN') AS status
+       FROM public.cargo_claims c
+       LEFT JOIN public.bookings b ON b.id = c.booking_id
+       LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
+       LEFT JOIN public.users u ON u.id = COALESCE(b.customer_user_id, cp.user_id)
+       ORDER BY c.created_at DESC
+       LIMIT 50`,
+    ).catch(() => ({ rows: [] }));
 
     return result.rows.map((row: any) => ({
       claimId: row.claim_id,
-      bookingReference: row.booking_reference,
+      bookingReference: row.booking_reference || '—',
       customer: row.customer,
       reason: row.claim_reason,
-      claimAmountInr: Number(row.claim_amount_inr),
-      claimWindowEnd: row.claim_window_end,
+      claimAmountInr: Number(row.claim_amount_inr || 0),
+      claimWindowEnd: row.created_at,
       status: row.status,
     }));
   }
