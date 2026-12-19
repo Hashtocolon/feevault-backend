@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, PageHeader, Progress, Stats, Tabs } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
 import { adminApi } from '../lib/api.js';
+import { useAutoRefresh } from '../lib/useAutoRefresh.js';
 
 const reviewBtn = (openReview, label = 'Review', subjectKey = 'name') => ({
   label: 'Action', noExport: true,
@@ -98,11 +99,11 @@ export function Customers() {
   const { openForm, openDetail } = useApp();
   const [customers, setCustomers] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.customers().then((d) => {
       if (Array.isArray(d)) setCustomers(d);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const rows = customers.map((c) => {
     const locParts = [c.city, c.state].filter((v) => v && v !== '—').join(', ');
@@ -169,11 +170,11 @@ export function Partners() {
   const { openForm, openReview } = useApp();
   const [partners, setPartners] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.partners().then((d) => {
       if (Array.isArray(d)) setPartners(d);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const rows = partners.map((p) => ({
     id: p.vehicleNumber || p.partnerId,

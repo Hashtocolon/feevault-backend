@@ -10,6 +10,7 @@ import DataTable from '../components/DataTable.jsx';
 import RouteMap from '../components/RouteMap.jsx';
 import { downloadCSV } from '../lib/csv.js';
 import { adminApi } from '../lib/api.js';
+import { useAutoRefresh } from '../lib/useAutoRefresh.js';
 
 function statusTone(status = '') {
   const s = String(status).toUpperCase();
@@ -273,11 +274,11 @@ export function Dispatch() {
   const { openForm } = useApp();
   const [queue, setQueue] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.dispatchQueue().then((d) => {
       if (Array.isArray(d)) setQueue(d);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const rows = queue.map((q) => ({
     id: q.bookingRef,

@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, Card, PageHeader, Stats, Tabs } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
 import { adminApi } from '../lib/api.js';
+import { useAutoRefresh } from '../lib/useAutoRefresh.js';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -13,11 +14,11 @@ export function Finance() {
   const { openForm, toast } = useApp();
   const [settlements, setSettlements] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.settlements().then((data) => {
       if (Array.isArray(data)) setSettlements(data);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const totalGross = settlements.reduce((s, r) => s + Number(r.grossFreightInr || 0), 0);
   const totalNet = settlements.reduce((s, r) => s + Number(r.netPayableInr || 0), 0);
@@ -121,11 +122,11 @@ export function Expenses() {
   const [expenses, setExpenses] = useState([]);
   const [decisions, setDecisions] = useState({});
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.expenses().then((data) => {
       if (Array.isArray(data)) setExpenses(data);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const decide = async (id, d) => {
     setDecisions((s) => ({ ...s, [id]: d }));
@@ -217,9 +218,11 @@ export function CustomerPayments() {
     }
   };
 
-  useEffect(() => {
-    load();
-  }, []);
+  useAutoRefresh(() => {
+    adminApi.customerPayments().then((data) => {
+      if (Array.isArray(data)) setPayments(data);
+    }).catch(() => {}).finally(() => setLoading(false));
+  }, 10000);
 
   const paidRows = payments.filter((p) => String(p.paymentStatus).toLowerCase() === 'paid');
   const pendingRows = payments.filter((p) => !['paid', 'refunded'].includes(String(p.paymentStatus).toLowerCase()));

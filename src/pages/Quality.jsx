@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, Card, KV, PageHeader, Stats } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
 import { adminApi } from '../lib/api.js';
+import { useAutoRefresh } from '../lib/useAutoRefresh.js';
 
 /* ───────────────────────── Alerts & incidents ───────────────────────── */
 
@@ -22,11 +23,11 @@ export function Alerts() {
   const [acked, setAcked] = useState(() => new Set());
   const [incidents, setIncidents] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.incidents().then((d) => {
       if (Array.isArray(d)) setIncidents(d);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const rows = incidents.map((i) => ({
     id: i.incidentId,
@@ -110,11 +111,11 @@ export function Claims() {
   const { openForm, openClaim } = useApp();
   const [claims, setClaims] = useState([]);
 
-  useEffect(() => {
+  useAutoRefresh(() => {
     adminApi.claims().then((d) => {
       if (Array.isArray(d)) setClaims(d);
     }).catch(() => {});
-  }, []);
+  }, 10000);
 
   const rows = claims.map((c) => {
     const st = String(c.status || 'OPEN').toUpperCase();
