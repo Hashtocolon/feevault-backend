@@ -83,8 +83,10 @@ export default function RouteMap({
 
     mapRef.current = map;
     layerGroupRef.current = L.layerGroup().addTo(map);
+    const invTimer = setTimeout(() => map.invalidateSize(), 150);
 
     return () => {
+      clearTimeout(invTimer);
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
@@ -106,7 +108,10 @@ export default function RouteMap({
       const origin = [activeFocus.originLat, activeFocus.originLng];
       const dest = [activeFocus.destLat, activeFocus.destLng];
       const path = Array.isArray(roadCoords) && roadCoords.length > 1 ? roadCoords : [origin, dest];
-      bounds.push(...path);
+      bounds.push(origin, dest);
+      if (activeFocus.lat != null && activeFocus.lng != null) {
+        bounds.push([activeFocus.lat, activeFocus.lng]);
+      }
 
       // Soft outer glow under road route
       L.polyline(path, {
@@ -150,7 +155,7 @@ export default function RouteMap({
     for (const t of list) {
       if (t.lat == null || t.lng == null) continue;
       const pos = [t.lat, t.lng];
-      bounds.push(pos);
+      if (!hasOriginDest) bounds.push(pos);
 
       const isBreach = t.tempStatus === 'BREACH';
       const isLive = !['COMPLETED', 'CANCELLED', 'FAILED_DELIVERY'].includes(t.status);
