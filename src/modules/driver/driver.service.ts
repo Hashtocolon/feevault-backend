@@ -14455,6 +14455,15 @@ export class DriverService {
         ).catch(() => {});
       }
 
+      if (trip.booking_id) {
+        await this.db.query(
+          `UPDATE consignee_otp_verifications
+           SET is_verified = TRUE, verified_at = NOW()
+           WHERE booking_id = $1`,
+          [trip.booking_id],
+        ).catch(() => {});
+      }
+
       await this.db.query(
         `UPDATE trips SET receiver_otp_verified = TRUE, updated_at = NOW() WHERE id = $1`,
         [trip.id],

@@ -210,7 +210,7 @@ export class BookingsService {
     }
 
     const res = await this.db.query(
-      `SELECT b.*, cov.otp as unhashed_otp, d.full_name as driver_name, v.registration_number as vehicle_number
+      `SELECT b.*, cov.otp as unhashed_otp, cov.is_verified as cov_is_verified, d.full_name as driver_name, v.registration_number as vehicle_number
        FROM bookings b
        LEFT JOIN consignee_otp_verifications cov ON cov.booking_id = b.id
        LEFT JOIN drivers d ON d.id = b.assigned_driver_id
@@ -232,6 +232,9 @@ export class BookingsService {
       driverName: b.driver_name || null,
       vehicleNumber: b.vehicle_number || null,
       deliveryOtp: b.unhashed_otp || null,
+      otpVerified:
+        Boolean(b.cov_is_verified) ||
+        ['delivered', 'completed'].includes(String(b.status || '').toLowerCase()),
       otpValidityNote: `Delivery OTP must be provided to the driver for ${b.booking_ref}`,
       handoverTempAudit: {
         status: b.is_precooling_passed ? 'in_spec' : 'unavailable',
