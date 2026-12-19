@@ -2,7 +2,11 @@ import {
   Injectable,
   BadRequestException,
   ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const PDFDocument = require('pdfkit');
 
 import { DatabaseService } from '../../database/database.service';
 import { ExportStatementDto } from './dto/export-statement.dto';
@@ -272,10 +276,201 @@ export class StatementsService {
     };
   }
 
+  private getPdfSecret() {
+    return process.env.JWT_SECRET || 'zoopp-statement-pdf-secret';
+  }
+
+  createPdfDownloadToken(userId: string, role: string, month: string): string {
+    const exp = Date.now() + 15 * 60 * 1000;
+    const payload = Buffer.from(
+      JSON.stringify({userId, role, month, exp}),
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getPdfSecret())
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  verifyPdfDownloadToken(token: string): {
+    userId: string;
+    role: string;
+    month: string;
+  } {
+    if (!token || !token.includes('.')) {
+      throw new UnauthorizedException('Invalid download token');
+    }
+    const [payload, sig] = token.split('.');
+    const expected = crypto
+      .createHmac('sha256', this.getPdfSecret())
+      .update(payload)
+      .digest('base64url');
+    if (sig !== expected) {
+      throw new UnauthorizedException('Invalid download signature');
+    }
+    const parsed = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8'),
+    );
+    if (!parsed?.exp || Date.now() > Number(parsed.exp)) {
+      throw new UnauthorizedException('Download link expired');
+    }
+    return {
+      userId: String(parsed.userId),
+      role: String(parsed.role),
+      month: String(parsed.month),
+    };
+  }
+
+  async generateMonthlyStatementPdf(
+    userId: string,
+    role: string,
+    month: string,
+  ): Promise<Buffer> {
+    this.validateMonth(month);
+    const result = await this.getMonthlyStatements(
+      userId,
+      role,
+      month,
+      'ALL',
+      1,
+      100,
+    );
+    const {summary, settlements} = result.data;
+    const inr = (n: number) =>
+      `Rs. ${Number(n || 0).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({margin: 40, size: 'A4'});
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      // Header Banner
+      doc.rect(0, 0, doc.page.width, 92).fill('#FA5B00');
+      doc
+        .fillColor('#FFFFFF')
+        .fontSize(20)
+        .font('Helvetica-Bold')
+        .text('ZOOPP · PARTNER STATEMENT', 40, 26);
+      doc
+        .fillColor('#FFE6D5')
+        .fontSize(11)
+        .font('Helvetica')
+        .text(`Period: ${month}   |   Generated: ${new Date().toISOString().slice(0, 10)}`, 40, 54);
+
+      doc.y = 112;
+
+      // Summary Box
+      doc
+        .roundedRect(40, doc.y, doc.page.width - 80, 74, 8)
+        .fillAndStroke('#FFF9F5', '#F1E7DF');
+
+      const boxTop = doc.y + 12;
+      doc
+        .fillColor('#6B7280')
+        .fontSize(9)
+        .font('Helvetica-Bold')
+        .text('TOTAL NET PAYOUT', 56, boxTop)
+        .text('COMPLETED TRIPS', 210, boxTop)
+        .text('TDS DEDUCTED (194C)', 340, boxTop)
+        .text('ON HOLD', 475, boxTop);
+
+      doc
+        .fillColor('#111827')
+        .fontSize(13)
+        .font('Helvetica-Bold')
+        .text(inr(summary.totalNetPayoutInr), 56, boxTop + 16)
+        .text(String(summary.completedTripsCount), 210, boxTop + 16)
+        .text(inr(summary.totalTdsDeductedInr), 340, boxTop + 16)
+        .text(inr(summary.pendingOnHoldAmountInr), 475, boxTop + 16);
+
+      doc.y = boxTop + 76;
+
+      // Settlements Section
+      doc
+        .fillColor('#111827')
+        .fontSize(13)
+        .font('Helvetica-Bold')
+        .text(`Payout Vouchers (${settlements.length})`, 40, doc.y);
+      doc.moveDown(0.6);
+
+      if (settlements.length === 0) {
+        doc
+          .fillColor('#6B7280')
+          .fontSize(11)
+          .font('Helvetica')
+          .text('No settlements recorded for this period.');
+      } else {
+        for (const item of settlements) {
+          if (doc.y > doc.page.height - 130) {
+            doc.addPage();
+          }
+          const cardTop = doc.y;
+          doc
+            .roundedRect(40, cardTop, doc.page.width - 80, 78, 6)
+            .fillAndStroke('#FFFFFF', '#E5E7EB');
+
+          doc
+            .fillColor('#FA5B00')
+            .fontSize(10.5)
+            .font('Helvetica-Bold')
+            .text(`${item.tripId}`, 54, cardTop + 10);
+          doc
+            .fillColor('#6B7280')
+            .fontSize(9.5)
+            .font('Helvetica')
+            .text(
+              `${item.completedDate || ''}  ·  Status: ${item.payoutStatus}${item.utrNumber ? `  ·  UTR: ${item.utrNumber}` : ''}`,
+              160,
+              cardTop + 11,
+            );
+
+          doc
+            .fillColor('#1F2937')
+            .fontSize(9.5)
+            .font('Helvetica')
+            .text(String(item.lane || '-'), 54, cardTop + 28, {
+              width: doc.page.width - 108,
+              ellipsis: true,
+              lineBreak: false,
+            });
+
+          doc
+            .fillColor('#4B5563')
+            .fontSize(9.5)
+            .font('Helvetica')
+            .text(
+              `Gross: ${inr(item.grossAmountInr)}   |   Deductions: -${inr(item.deductionsInr)}`,
+              54,
+              cardTop + 49,
+            );
+
+          doc
+            .fillColor('#166534')
+            .fontSize(12)
+            .font('Helvetica-Bold')
+            .text(`Net: ${inr(item.netAmountInr)}`, 380, cardTop + 47, {
+              width: doc.page.width - 434,
+              align: 'right',
+            });
+
+          doc.y = cardTop + 88;
+        }
+      }
+
+      doc.end();
+    });
+  }
+
   async exportMonthlyStatement(
     userId: string,
     role: string,
     dto: ExportStatementDto,
+    baseUrl?: string,
   ) {
     this.validateMonth(dto.month);
 
@@ -295,14 +490,18 @@ export class StatementsService {
     }
 
     if (dto.format === 'PDF') {
+      const token = this.createPdfDownloadToken(userId, role, dto.month);
+      const downloadUrl = baseUrl
+        ? `${baseUrl}/api/v1/driver/statements/pdf?token=${encodeURIComponent(token)}`
+        : null;
       return {
         success: true,
-        message: 'Statement summary generated. PDF rendering is pending cloud storage integration.',
+        message: 'Statement PDF generated.',
         data: {
           month: dto.month,
           format: 'PDF',
-          downloadUrl: null,
-          expiresInMinutes: 60,
+          downloadUrl,
+          expiresInMinutes: 15,
           totalRecords: result.data.pagination.totalRecords,
           summary: result.data.summary,
           settlements: result.data.settlements,

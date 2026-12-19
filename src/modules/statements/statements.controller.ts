@@ -5,11 +5,11 @@ import {
   Query,
   Body,
   UseGuards,
+  Req,
   Res,
-  BadRequestException,
 } from '@nestjs/common';
 
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 import { StatementsService } from './statements.service';
 import { ExportStatementDto } from './dto/export-statement.dto';
@@ -18,7 +18,6 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @Controller('driver/statements')
-@UseGuards(JwtAuthGuard)
 export class StatementsController {
   constructor(
     private readonly statementsService: StatementsService,
@@ -26,6 +25,7 @@ export class StatementsController {
 
   // API 36.1
   @Get()
+  @UseGuards(JwtAuthGuard)
   async getMonthlyStatements(
     @CurrentUser('id') userId: string,
     @CurrentUser('role') role: string,
@@ -46,17 +46,27 @@ export class StatementsController {
 
   // API 36.2
   @Post('export')
+  @UseGuards(JwtAuthGuard)
   async exportMonthlyStatement(
     @CurrentUser('id') userId: string,
     @CurrentUser('role') role: string,
     @Body() dto: ExportStatementDto,
+    @Req() request: Request,
     @Res() response: Response,
   ) {
+    const proto =
+      (request.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() ||
+      request.protocol ||
+      'https';
+    const host = request.get('host');
+    const baseUrl = host ? `${proto}://${host}` : undefined;
+
     const result =
       await this.statementsService.exportMonthlyStatement(
         userId,
         role,
         dto,
+        baseUrl,
       );
 
     if (dto.format !== 'CSV') {
@@ -115,5 +125,27 @@ export class StatementsController {
     );
 
     return response.send('\uFEFF' + csv);
+  }
+
+  @Get('pdf')
+  async downloadMonthlyStatementPdf(
+    @Query('token') token: string,
+    @Res() response: Response,
+  ) {
+    const {userId, role, month} =
+      this.statementsService.verifyPdfDownloadToken(token);
+    const pdfBuffer =
+      await this.statementsService.generateMonthlyStatementPdf(
+        userId,
+        role,
+        month,
+      );
+
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="zoopp-statement-${month}.pdf"`,
+    );
+    return response.send(pdfBuffer);
   }
 }
