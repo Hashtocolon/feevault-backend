@@ -29,8 +29,8 @@ export class AdminOperationsService {
       `),
       this.db.query(`
         SELECT
-          COUNT(*) FILTER (WHERE status IN ('searching', 'confirmed', 'assigned', 'in_transit', 'pickup_arrived', 'loading', 'delivery_arrived'))::int AS active_shipments,
-          COUNT(*) FILTER (WHERE status = 'searching')::int AS unassigned_bookings
+          COUNT(*) FILTER (WHERE status::text IN ('searching', 'confirmed', 'assigned', 'in_transit', 'pickup_arrived', 'loading', 'delivery_arrived'))::int AS active_shipments,
+          COUNT(*) FILTER (WHERE status::text = 'searching')::int AS unassigned_bookings
         FROM public.bookings
       `),
       this.db.query(`
@@ -39,9 +39,9 @@ export class AdminOperationsService {
         WHERE verification_status IN ('PENDING', 'UNDER_REVIEW', 'PENDING_VERIFICATION')
       `).catch(() => ({ rows: [{ total: 0 }] })),
       this.db.query(`
-        SELECT temperature_c
+        SELECT manual_temp_c
         FROM public.trip_manual_temp_logs
-        ORDER BY recorded_at DESC
+        ORDER BY logged_at DESC NULLS LAST, created_at DESC
         LIMIT 12
       `).catch(() => ({ rows: [] })),
     ]);
@@ -51,7 +51,7 @@ export class AdminOperationsService {
     const tripsOnRoad = Number(tRow.trips_on_road || 0);
     const activeShipments = Number(bRow.active_shipments || tripsOnRoad);
     const sampleTrace = (tempRes.rows || [])
-      .map((item: any) => Number(item.temperature_c))
+      .map((item: any) => Number(item.manual_temp_c))
       .filter((n: number) => !Number.isNaN(n))
       .reverse();
 
@@ -76,8 +76,8 @@ export class AdminOperationsService {
         t.id AS trip_uuid,
         t.trip_ref,
         t.status AS trip_status,
-        t.current_lat,
-        t.current_lng,
+        t.current_latitude,
+        t.current_longitude,
         t.bolt_seal_number,
         t.updated_at,
         b.booking_ref,
@@ -89,27 +89,28 @@ export class AdminOperationsService {
         b.origin_lng,
         b.destination_lat,
         b.destination_lng,
-        b.cargo_type,
-        b.target_temp_min,
-        b.target_temp_max,
+        b.temp_band,
+        b.sla_min_temp_c,
+        b.sla_max_temp_c,
+        b.target_setpoint_c,
         b.scheduled_delivery_eta,
-        COALESCE(cp.company_name, cu.full_name, b.shipper_contact_name, 'Customer') AS customer_name,
+        COALESCE(cp.company_name, cu.full_name, b.origin_contact_name, 'Customer') AS customer_name,
         COALESCE(du.full_name, d.full_name, 'Driver') AS driver_name,
-        du.phone_number AS driver_mobile,
+        COALESCE(du.mobile_number, du.phone, d.mobile_number) AS driver_mobile,
         v.registration_number AS vehicle_registration,
         COALESCE(v.vehicle_class_code_str, v.vehicle_class::text) AS vehicle_class,
         (
           SELECT ts.chamber_temp_c
           FROM public.telematics_snapshots ts
-          WHERE ts.trip_id = t.id
+          WHERE ts.booking_id = b.id
           ORDER BY ts.recorded_at DESC
           LIMIT 1
         ) AS iot_temp,
         (
-          SELECT ml.temperature_c
+          SELECT ml.manual_temp_c
           FROM public.trip_manual_temp_logs ml
           WHERE ml.trip_id = t.id
-          ORDER BY ml.recorded_at DESC
+          ORDER BY ml.logged_at DESC NULLS LAST, ml.created_at DESC
           LIMIT 1
         ) AS manual_temp,
         (
@@ -122,7 +123,7 @@ export class AdminOperationsService {
       FROM public.trips t
       LEFT JOIN public.bookings b ON b.id = t.booking_id
       LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
-      LEFT JOIN public.users cu ON cu.id = COALESCE(b.customer_user_id, cp.user_id)
+      LEFT JOIN public.users cu ON cu.id = COALESCE(b.user_id, cp.user_id)
       LEFT JOIN public.drivers d ON d.user_id = t.driver_user_id
       LEFT JOIN public.users du ON du.id = t.driver_user_id
       LEFT JOIN public.vehicles v ON v.id = COALESCE(t.vehicle_id, d.assigned_vehicle_id)
@@ -136,21 +137,21 @@ export class AdminOperationsService {
       const iotTemp = trip.iot_temp !== null && trip.iot_temp !== undefined ? Number(trip.iot_temp) : null;
       const manualTemp = trip.manual_temp !== null && trip.manual_temp !== undefined ? Number(trip.manual_temp) : null;
       const currentTemp = iotTemp ?? manualTemp;
-      const minT = trip.target_temp_min !== null && trip.target_temp_min !== undefined ? Number(trip.target_temp_min) : null;
-      const maxT = trip.target_temp_max !== null && trip.target_temp_max !== undefined ? Number(trip.target_temp_max) : null;
+      const minT = trip.sla_min_temp_c !== null && trip.sla_min_temp_c !== undefined ? Number(trip.sla_min_temp_c) : null;
+      const maxT = trip.sla_max_temp_c !== null && trip.sla_max_temp_c !== undefined ? Number(trip.sla_max_temp_c) : null;
       const outOfBand =
         currentTemp !== null &&
         ((minT !== null && currentTemp < minT - 2) || (maxT !== null && currentTemp > maxT + 2));
 
       const lat =
-        trip.current_lat !== null && trip.current_lat !== undefined
-          ? Number(trip.current_lat)
+        trip.current_latitude !== null && trip.current_latitude !== undefined
+          ? Number(trip.current_latitude)
           : trip.origin_lat !== null && trip.origin_lat !== undefined
             ? Number(trip.origin_lat)
             : null;
       const lng =
-        trip.current_lng !== null && trip.current_lng !== undefined
-          ? Number(trip.current_lng)
+        trip.current_longitude !== null && trip.current_longitude !== undefined
+          ? Number(trip.current_longitude)
           : trip.origin_lng !== null && trip.origin_lng !== undefined
             ? Number(trip.origin_lng)
             : null;
@@ -171,8 +172,8 @@ export class AdminOperationsService {
           ? `${trip.driver_name} (${trip.driver_mobile})`
           : trip.driver_name,
         driverName: trip.driver_name,
-        cargo: trip.cargo_type || 'Cold Chain Cargo',
-        targetSetpoint: maxT ?? minT,
+        cargo: trip.temp_band || 'Cold Chain Cargo',
+        targetSetpoint: trip.target_setpoint_c !== null && trip.target_setpoint_c !== undefined ? Number(trip.target_setpoint_c) : (maxT ?? minT),
         targetRange: minT !== null && maxT !== null ? `${minT}°C to ${maxT}°C` : '—',
         currentTemp,
         source: iotTemp !== null ? 'IoT + GPS' : manualTemp !== null ? 'Driver Manual' : 'Driver GPS',
@@ -197,7 +198,7 @@ export class AdminOperationsService {
   async getNotifications() {
     const [sosRes, unAssignedRes, claimsRes, pendingDocsRes] = await Promise.all([
       this.db.query(`
-        SELECT id, trip_id, incident_type, severity, description, status, created_at
+        SELECT id, COALESCE(trip_ref, trip_id::text) AS trip_ref, emergency_type, incident_description, status, created_at
         FROM public.driver_sos_incidents
         ORDER BY created_at DESC
         LIMIT 8
@@ -210,7 +211,7 @@ export class AdminOperationsService {
         LIMIT 5
       `).catch(() => ({ rows: [] })),
       this.db.query(`
-        SELECT id, claim_ref, claim_type, status, created_at
+        SELECT id, COALESCE(claim_id, id::text) AS claim_ref, COALESCE(claim_type, reason, 'Claim') AS claim_type, status, created_at
         FROM public.cargo_claims
         ORDER BY created_at DESC
         LIMIT 5
@@ -229,8 +230,8 @@ export class AdminOperationsService {
       items.push({
         id: `sos-${s.id}`,
         tone: 'red',
-        title: `SOS Alert · ${s.incident_type || 'Emergency'}`,
-        message: s.description || `Trip ${s.trip_id} raised SOS (${s.status})`,
+        title: `SOS Alert · ${s.emergency_type || 'Emergency'}`,
+        message: s.incident_description || `Trip ${s.trip_ref || 'Active'} raised SOS (${s.status})`,
         page: 'alerts',
         createdAt: s.created_at,
       });
@@ -249,8 +250,8 @@ export class AdminOperationsService {
       items.push({
         id: `cl-${c.id}`,
         tone: 'red',
-        title: `Cargo Claim · ${c.claim_ref || c.id}`,
-        message: `${c.claim_type || 'Claim'} (${c.status})`,
+        title: `Cargo Claim · ${c.claim_ref}`,
+        message: `${c.claim_type} (${c.status})`,
         page: 'claims',
         createdAt: c.created_at,
       });
@@ -261,7 +262,7 @@ export class AdminOperationsService {
         tone: 'blue',
         title: 'Partner Verification Pending',
         message: `Onboarding review (${p.overall_status || 'UNDER_REVIEW'})`,
-        page: 'verification',
+        page: 'partners',
         createdAt: p.created_at,
       });
     }
@@ -346,11 +347,11 @@ export class AdminOperationsService {
         b.destination_city,
         b.origin_address,
         b.destination_address,
-        b.cargo_type,
+        b.temp_band,
         b.status,
         b.created_at
       FROM public.bookings b
-      WHERE b.status IN ('searching', 'confirmed')
+      WHERE b.status::text IN ('searching', 'confirmed')
         AND b.assigned_driver_id IS NULL
       ORDER BY b.created_at DESC
       LIMIT 25
@@ -363,7 +364,7 @@ export class AdminOperationsService {
       return {
         bookingRef: item.booking_ref,
         route: `${item.origin_city || item.origin_address || 'Origin'} → ${item.destination_city || item.destination_address || 'Drop'}`,
-        cargo: item.cargo_type || 'Cold Chain',
+        cargo: item.temp_band || 'Cold Chain',
         currentWave: 1,
         waveRemainingSeconds: Math.max(0, 120 - elapsedSeconds),
         offeredVehicles: [],

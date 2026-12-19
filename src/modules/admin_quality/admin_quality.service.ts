@@ -21,15 +21,15 @@ export class AdminQualityService {
     const [sosRes, adminRes] = await Promise.all([
       this.db.query(
         `SELECT
-           s.id::text AS incident_id,
-           COALESCE(t.trip_ref, s.trip_id::text) AS trip_reference,
-           s.incident_type,
-           s.severity,
-           s.description,
+           COALESCE(s.sos_ref, s.id::text) AS incident_id,
+           COALESCE(t.trip_ref, s.trip_ref, s.trip_id::text) AS trip_reference,
+           s.emergency_type AS incident_type,
+           'HIGH' AS severity,
+           s.incident_description AS description,
            s.status,
            s.created_at
          FROM public.driver_sos_incidents s
-         LEFT JOIN public.trips t ON t.id::text = s.trip_id::text OR t.trip_ref = s.trip_id::text
+         LEFT JOIN public.trips t ON t.id::text = s.trip_id::text OR t.trip_ref = s.trip_ref
          ORDER BY s.created_at DESC
          LIMIT 25`,
       ).catch(() => ({ rows: [] })),
@@ -186,17 +186,17 @@ export class AdminQualityService {
   async getClaims() {
     const result = await this.db.query(
       `SELECT
-        COALESCE(c.claim_ref, c.id::text) AS claim_id,
-        COALESCE(b.booking_ref, c.booking_id::text) AS booking_reference,
-        COALESCE(cp.company_name, u.full_name, 'Customer') AS customer,
-        COALESCE(c.claim_type, c.reason, 'Cargo Claim') AS claim_reason,
+        COALESCE(c.claim_id, c.id::text) AS claim_id,
+        COALESCE(c.booking_reference, c.trip_reference, b.booking_ref, '—') AS booking_reference,
+        COALESCE(c.customer, cp.company_name, u.full_name, 'Customer') AS customer,
+        COALESCE(c.claim_type, c.reason, c.claim_reason, 'Cargo Claim') AS claim_reason,
         COALESCE(c.claimed_amount_inr, c.claim_amount_inr, 0) AS claim_amount_inr,
         c.created_at,
-        COALESCE(c.status, 'OPEN') AS status
+        COALESCE(c.claim_status, c.status, 'OPEN') AS status
        FROM public.cargo_claims c
-       LEFT JOIN public.bookings b ON b.id = c.booking_id
+       LEFT JOIN public.bookings b ON b.booking_ref = c.booking_reference
        LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
-       LEFT JOIN public.users u ON u.id = COALESCE(b.customer_user_id, cp.user_id)
+       LEFT JOIN public.users u ON u.id = COALESCE(b.user_id, cp.user_id)
        ORDER BY c.created_at DESC
        LIMIT 50`,
     ).catch(() => ({ rows: [] }));
