@@ -16,103 +16,177 @@ import { CreatePartnerDto } from './dto/create-partner.dto';
 export class AdminOnboardingService {
   constructor(private readonly db: DatabaseService) {}
 
-  // API 3.1 - Verification Queue
+  // API 3.1 - Verification Queue (Real Driver KYC & Vehicle Onboarding)
   async getVerificationQueue(
-    queue?: string,
-    priority?: string,
+    _queue?: string,
+    _priority?: string,
   ) {
-    const allowedQueues = [
-      'PARTNER_DOCS',
-      'CUSTOMER_CREDIT',
-      'PHARMA_LICENCE',
-    ];
-
-    const allowedPriorities = ['NORMAL', 'URGENT'];
-
-    if (queue && !allowedQueues.includes(queue)) {
-      throw new BadRequestException('Invalid queue filter');
-    }
-
-    if (priority && !allowedPriorities.includes(priority)) {
-      throw new BadRequestException('Invalid priority filter');
-    }
-
     const result = await this.db.query(
       `SELECT
-        id,
-        queue,
-        applicant,
-        reference_number,
-        doc_type,
-        priority,
-        submitted_at,
-        status
-       FROM admin_verification_queue
-       WHERE ($1::varchar IS NULL OR queue = $1)
-         AND ($2::varchar IS NULL OR priority = $2)
-       ORDER BY
-         CASE WHEN priority = 'URGENT' THEN 0 ELSE 1 END,
-         submitted_at ASC`,
-      [queue ?? null, priority ?? null],
+        d.id AS driver_id,
+        d.user_id,
+        COALESCE(NULLIF(u.full_name, ''), NULLIF(d.full_name, ''), 'Driver') AS applicant,
+        COALESCE(NULLIF(u.mobile_number, ''), NULLIF(u.phone, ''), d.mobile_number, '—') AS phone,
+        COALESCE(d.partner_role, u.role::text, 'OWNER_CUM_DRIVER') AS partner_role,
+        d.kyc_status AS driver_kyc_status,
+        d.avatar_url,
+        d.created_at,
+        d.updated_at,
+        dp.pan_number,
+        dp.dl_number,
+        dp.dl_expiry_date,
+        dp.aadhaar_front_photo_url,
+        dp.dl_front_photo_url,
+        dp.dl_back_photo_url,
+        v.registration_number AS vehicle_number,
+        COALESCE(v.vehicle_class_code_str, v.vehicle_class::text) AS vehicle_class,
+        v.rc_doc_url,
+        v.insurance_doc_url,
+        v.calibration_cert_url,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'section', r.section,
+                'status', r.verification_status,
+                'remarks', COALESCE(r.admin_remarks, r.remarks)
+              )
+            )
+            FROM public.driver_onboarding_reviews r
+            WHERE r.user_id = d.user_id
+          ),
+          '[]'::json
+        ) AS sections_json
+       FROM public.drivers d
+       LEFT JOIN public.users u ON u.id = d.user_id
+       LEFT JOIN public.driver_profiles dp ON dp.user_id = d.user_id
+       LEFT JOIN LATERAL (
+         SELECT registration_number, vehicle_class_code_str, vehicle_class, rc_doc_url, insurance_doc_url, calibration_cert_url
+         FROM public.vehicles
+         WHERE id = d.assigned_vehicle_id OR owner_user_id = d.user_id
+         ORDER BY updated_at DESC NULLS LAST
+         LIMIT 1
+       ) v ON TRUE
+       ORDER BY d.updated_at DESC NULLS LAST, d.created_at DESC
+       LIMIT 50`,
     );
 
-    return result.rows.map((item) => ({
-      id: item.id,
-      queue: item.queue,
-      applicant: item.applicant,
-      referenceNumber: item.reference_number,
-      docType: item.doc_type,
-      priority:
-        item.priority === 'URGENT' ? 'Urgent' : 'Normal',
-      submittedAt: item.submitted_at,
-      status: item.status,
-    }));
+    const required = ['personalKyc', 'vehicleKyc', 'hygieneReefer', 'bankPennyDrop', 'backgroundCheck'];
+
+    return result.rows.map((row: any) => {
+      const secs = Array.isArray(row.sections_json) ? row.sections_json : [];
+      const secMap = new Map<string, any>(secs.map((s: any) => [s.section, s]));
+      const sections = required.map((key) => ({
+        section: key,
+        status: String(secMap.get(key)?.status || 'PENDING').toUpperCase(),
+        remarks: secMap.get(key)?.remarks || null,
+      }));
+
+      const allVerified = sections.every((s) => s.status === 'VERIFIED') || String(row.driver_kyc_status || '').toUpperCase() === 'VERIFIED';
+      const anyRejected = sections.some((s) => s.status === 'REJECTED') || String(row.driver_kyc_status || '').toUpperCase() === 'REJECTED';
+      const status = allVerified ? 'VERIFIED' : anyRejected ? 'REJECTED' : 'PENDING_REVIEW';
+
+      return {
+        id: row.user_id,
+        driverId: row.driver_id,
+        queue: 'PARTNER_DOCS',
+        applicant: row.applicant,
+        phone: row.phone,
+        partnerRole: row.partner_role,
+        referenceNumber: row.vehicle_number || row.dl_number || row.pan_number || '—',
+        docType: 'Driver & Vehicle KYC',
+        panNumber: row.pan_number || '—',
+        dlNumber: row.dl_number || '—',
+        vehicleNumber: row.vehicle_number || '—',
+        vehicleClass: row.vehicle_class || '—',
+        priority: status === 'PENDING_REVIEW' ? 'Urgent' : 'Normal',
+        submittedAt: row.updated_at || row.created_at,
+        status,
+        sections,
+        docs: {
+          profilePhoto: row.avatar_url || null,
+          aadhaarFront: row.aadhaar_front_photo_url || null,
+          dlFront: row.dl_front_photo_url || null,
+          dlBack: row.dl_back_photo_url || null,
+          rcDoc: row.rc_doc_url || null,
+          insuranceDoc: row.insurance_doc_url || null,
+          calibrationCert: row.calibration_cert_url || null,
+        },
+      };
+    });
   }
 
-  // API 3.2 - Approve / Reject Verification
+  // API 3.2 - Approve / Reject Driver KYC Verification
   async decideVerification(
     itemId: string,
     dto: VerificationDecisionDto,
     adminId: string,
   ) {
-    const result = await this.db.query(
-      `UPDATE admin_verification_queue
-       SET
-         status = $1,
-         reviewer_note = $2,
-         reviewed_by = $3,
-         reviewed_at = NOW()
-       WHERE id = $4
-         AND status = 'PENDING_REVIEW'
-       RETURNING id, status`,
-      [
-        dto.decision === 'APPROVED' ? 'ACTIVATED' : 'REJECTED',
-        dto.reviewerNote ?? null,
-        adminId,
-        itemId,
-      ],
+    const targetStatus = dto.decision === 'APPROVED' ? 'VERIFIED' : 'REJECTED';
+    const note = dto.reviewerNote ?? null;
+    const required = ['personalKyc', 'vehicleKyc', 'hygieneReefer', 'bankPennyDrop', 'backgroundCheck'];
+
+    const drvRes = await this.db.query(
+      `SELECT id, user_id FROM public.drivers WHERE user_id::text = $1 OR id::text = $1 LIMIT 1`,
+      [itemId],
     );
-
-    if (!result.rows.length) {
-      const existing = await this.db.query(
-        `SELECT id, status
-         FROM admin_verification_queue
-         WHERE id = $1`,
-        [itemId],
-      );
-
-      if (!existing.rows.length) {
-        throw new NotFoundException('Verification item not found');
-      }
-
-      throw new ConflictException(
-        `Verification item cannot be decided. Current status: ${existing.rows[0].status}`,
-      );
+    if (!drvRes.rows.length) {
+      throw new NotFoundException('Driver verification record not found');
     }
+    const targetUserId = drvRes.rows[0].user_id;
+    const targetDriverId = drvRes.rows[0].id;
+
+    for (const section of required) {
+      const upd = await this.db.query(
+        `UPDATE public.driver_onboarding_reviews
+         SET verification_status = $1,
+             status = $1,
+             overall_status = $1,
+             can_go_online = $2,
+             admin_remarks = $3,
+             remarks = $3,
+             reviewed_by = $4,
+             reviewed_at = NOW(),
+             updated_at = NOW()
+         WHERE user_id = $5 AND section = $6`,
+        [targetStatus, dto.decision === 'APPROVED', note, adminId, targetUserId, section],
+      );
+      if (upd.rowCount === 0) {
+        await this.db.query(
+          `INSERT INTO public.driver_onboarding_reviews (
+             driver_id, driver_user_id, user_id, section, verification_status,
+             status, overall_status, can_go_online, admin_remarks, remarks,
+             reviewed_by, reviewed_at, created_at, updated_at
+           ) VALUES ($1, $2, $2, $3, $4, $4, $4, $5, $6, $6, $7, NOW(), NOW(), NOW())`,
+          [targetDriverId, targetUserId, section, targetStatus, dto.decision === 'APPROVED', note, adminId],
+        );
+      }
+    }
+
+    await Promise.all([
+      this.db.query(
+        `UPDATE public.drivers SET kyc_status = $1, updated_at = NOW() WHERE user_id = $2`,
+        [targetStatus, targetUserId],
+      ).catch(() => {}),
+      this.db.query(
+        `UPDATE public.driver_profiles SET kyc_status = $1, updated_at = NOW() WHERE user_id = $2`,
+        [targetStatus, targetUserId],
+      ).catch(() => {}),
+      this.db.query(
+        `UPDATE public.vehicles SET kyc_status = $1, updated_at = NOW() WHERE owner_user_id = $2`,
+        [targetStatus, targetUserId],
+      ).catch(() => {}),
+      dto.decision === 'APPROVED'
+        ? this.db.query(
+            `UPDATE public.users SET onboarding_step = 'VERIFIED', updated_at = NOW() WHERE id = $1`,
+            [targetUserId],
+          ).catch(() => {})
+        : Promise.resolve(),
+    ]);
 
     return {
       success: true,
-      itemStatus: result.rows[0].status,
+      itemStatus: targetStatus,
     };
   }
 
