@@ -76,11 +76,26 @@ export class AdminOnboardingService {
     return result.rows.map((row: any) => {
       const secs = Array.isArray(row.sections_json) ? row.sections_json : [];
       const secMap = new Map<string, any>(secs.map((s: any) => [s.section, s]));
-      const sections = required.map((key) => ({
-        section: key,
-        status: String(secMap.get(key)?.status || 'PENDING').toUpperCase(),
-        remarks: secMap.get(key)?.remarks || null,
-      }));
+      const submittedFallback: Record<string, boolean> = {
+        personalKyc: Boolean(row.pan_number || row.aadhaar_front_photo_url || row.dl_number),
+        vehicleKyc: Boolean(row.vehicle_number || row.rc_doc_url),
+        hygieneReefer: Boolean(row.calibration_cert_url || String(row.driver_kyc_status || '').toUpperCase() === 'SUBMITTED'),
+        bankPennyDrop: String(row.driver_kyc_status || '').toUpperCase() === 'SUBMITTED',
+        backgroundCheck: String(row.driver_kyc_status || '').toUpperCase() === 'SUBMITTED',
+      };
+      const sections = required.map((key) => {
+        const rawStatus = secMap.get(key)?.status;
+        const resolved = rawStatus
+          ? String(rawStatus).toUpperCase()
+          : submittedFallback[key]
+            ? 'SUBMITTED'
+            : 'PENDING';
+        return {
+          section: key,
+          status: resolved,
+          remarks: secMap.get(key)?.remarks || null,
+        };
+      });
 
       const allVerified = sections.every((s) => s.status === 'VERIFIED') || String(row.driver_kyc_status || '').toUpperCase() === 'VERIFIED';
       const anyRejected = sections.some((s) => s.status === 'REJECTED') || String(row.driver_kyc_status || '').toUpperCase() === 'REJECTED';
