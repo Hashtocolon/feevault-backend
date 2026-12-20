@@ -661,15 +661,22 @@ export class DriverService {
 
   async getComplianceCalendar(userId: string) {
     const vehicleRes = await this.db.query(
-      `SELECT v.registration_number
+      `SELECT v.*
        FROM drivers d
        LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
        WHERE d.user_id = $1
        LIMIT 1`,
       [userId],
     );
-    const vehicleNumber =
-      vehicleRes.rows[0]?.registration_number || 'Unassigned';
+    let veh = vehicleRes.rows[0] || null;
+    if (!veh || !veh.registration_number) {
+      const ownVehRes = await this.db.query(
+        `SELECT * FROM vehicles WHERE owner_user_id = $1 ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+        [userId],
+      );
+      if (ownVehRes.rows.length) veh = ownVehRes.rows[0];
+    }
+    const vehicleNumber = veh?.registration_number || 'Unassigned';
 
     const docs = await this.db.query(
       `SELECT *
@@ -680,47 +687,111 @@ export class DriverService {
     );
 
     const nowMs = Date.now();
-    const mapped = docs.rows.map((row: any) => {
-      const expiryIso = row.expiry_date
-        ? new Date(row.expiry_date).toISOString().slice(0, 10)
-        : '';
-      const daysRemaining = row.expiry_date
-        ? Math.ceil(
-            (new Date(row.expiry_date).getTime() - nowMs) /
-              (1000 * 60 * 60 * 24),
-          )
-        : 0;
-      const computedStatus =
-        daysRemaining < 0
-          ? 'EXPIRED'
-          : daysRemaining <= 30
-            ? 'DUE_SOON'
-            : 'VALID';
-      const isMandatory =
-        row.is_mandatory !== undefined ? Boolean(row.is_mandatory) : true;
+    const calcFromDate = (dt: any, hasUrl: boolean) => {
+      if (!hasUrl && !dt) {
+        return { expiryIso: '', daysRemaining: 0, status: 'NOT_SUBMITTED' };
+      }
+      if (!dt) {
+        return { expiryIso: '', daysRemaining: 365, status: 'VALID' };
+      }
+      const d = new Date(dt);
+      const expiryIso = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      const daysRemaining = Number.isNaN(d.getTime())
+        ? 365
+        : Math.ceil((d.getTime() - nowMs) / (1000 * 60 * 60 * 24));
+      const status =
+        daysRemaining < 0 ? 'EXPIRED' : daysRemaining <= 30 ? 'DUE_SOON' : 'VALID';
+      return { expiryIso, daysRemaining, status };
+    };
 
-      return {
-        documentCode: row.document_code || row.document_type || String(row.id),
+    const byCode = new Map<string, any>();
+    for (const row of docs.rows) {
+      const code = String(row.document_code || row.document_type || row.id);
+      const c = calcFromDate(row.expiry_date, true);
+      byCode.set(code, {
+        documentCode: code,
         documentName: row.document_name || row.title || 'Compliance Document',
         certificateNumber: row.certificate_number || undefined,
-        expiryDate: expiryIso,
-        daysRemaining,
-        status: row.status || computedStatus,
-        isMandatory,
-      };
-    });
+        expiryDate: c.expiryIso,
+        daysRemaining: c.daysRemaining,
+        status: row.status || c.status,
+        isMandatory: row.is_mandatory !== undefined ? Boolean(row.is_mandatory) : true,
+      });
+    }
+
+    const vehicleSpecs = [
+      {
+        code: 'FITNESS_CERTIFICATE',
+        name: 'Fitness Certificate (Form 38)',
+        url: veh?.fitness_doc_url,
+        exp: veh?.fitness_expiry_date || veh?.fitnessExpiryDate,
+        cert: undefined,
+      },
+      {
+        code: 'MOTOR_INSURANCE',
+        name: 'Commercial Motor Insurance',
+        url: veh?.insurance_doc_url,
+        exp: veh?.insurance_expiry_date || veh?.insuranceExpiryDate,
+        cert: undefined,
+      },
+      {
+        code: 'NATIONAL_PERMIT',
+        name: 'All India National Permit',
+        url: veh?.permit_doc_url,
+        exp: veh?.permit_expiry_date || veh?.national_permit_expiry_date,
+        cert: undefined,
+      },
+      {
+        code: 'PUC_EMISSION',
+        name: 'Pollution Under Control (PUC)',
+        url: veh?.emission_doc_url,
+        exp: veh?.emission_expiry_date || veh?.puc_expiry_date,
+        cert: undefined,
+      },
+      {
+        code: 'REEFER_CALIBRATION',
+        name: 'NABL Reefer Sensor Calibration',
+        url: veh?.calibration_cert_url,
+        exp: veh?.calibration_expiry_date || veh?.calibration_due_date,
+        cert: veh?.calibration_cert_number || undefined,
+      },
+      {
+        code: 'RC_BOOK',
+        name: 'Registration Certificate (RC)',
+        url: veh?.rc_doc_url,
+        exp: null,
+        cert: veh?.registration_number || undefined,
+      },
+    ];
+
+    for (const spec of vehicleSpecs) {
+      if (!byCode.has(spec.code)) {
+        const c = calcFromDate(spec.exp, Boolean(spec.url));
+        byCode.set(spec.code, {
+          documentCode: spec.code,
+          documentName: spec.name,
+          certificateNumber: spec.cert,
+          expiryDate: c.expiryIso,
+          daysRemaining: c.daysRemaining,
+          status: c.status,
+          isMandatory: true,
+        });
+      }
+    }
+
+    const mapped = Array.from(byCode.values());
 
     const expiredMandatory = mapped.filter(
-      (d) => d.isMandatory && d.status === 'EXPIRED',
+      (d) => d.isMandatory && (d.status === 'EXPIRED' || d.status === 'NOT_SUBMITTED'),
     );
     const hasDueSoon = mapped.some((d) => d.status === 'DUE_SOON');
-    const isDispatchLocked = expiredMandatory.length > 0;
+    const isDispatchLocked = mapped.some((d) => d.isMandatory && d.status === 'EXPIRED');
     const lockoutReason = isDispatchLocked
       ? `${expiredMandatory[0].documentName} has expired. Upload a renewed document to unlock trip offers.`
       : null;
     const overallComplianceStatus = isDispatchLocked
       ? 'LOCKED'
-      : hasDueSoon
+      : hasDueSoon || mapped.some((d) => d.status === 'NOT_SUBMITTED')
         ? 'ACTION_REQUIRED'
         : 'COMPLIANT';
 
