@@ -478,12 +478,14 @@ export class DriverService {
       monthlySummary: {
         netEarningsInr: monthlyNetEarningsInr,
         completedTrips: monthlyCompletedTrips,
-        onTimeDeliveryRatePercent: Number(
-          driver.on_time_delivery_rate || 0,
-        ),
-        tempComplianceScorePercent: Number(
-          driver.temp_compliance_percent || 0,
-        ),
+        onTimeDeliveryRatePercent:
+          monthlyCompletedTrips > 0
+            ? Number(driver.on_time_delivery_rate || 0)
+            : 0,
+        tempComplianceScorePercent:
+          monthlyCompletedTrips > 0
+            ? Number(driver.temp_compliance_percent || 0)
+            : 0,
       },
 
       activeTrip,
