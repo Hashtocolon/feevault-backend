@@ -124,6 +124,10 @@ export class AdminOnboardingService {
   ) {
     const targetStatus = dto.decision === 'APPROVED' ? 'VERIFIED' : 'REJECTED';
     const note = dto.reviewerNote ?? null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(adminId || ''),
+    );
+    const reviewedByUuid = isUuid ? adminId : null;
     const required = ['personalKyc', 'vehicleKyc', 'hygieneReefer', 'bankPennyDrop', 'backgroundCheck'];
 
     const drvRes = await this.db.query(
@@ -149,7 +153,7 @@ export class AdminOnboardingService {
              reviewed_at = NOW(),
              updated_at = NOW()
          WHERE user_id = $5 AND section = $6`,
-        [targetStatus, dto.decision === 'APPROVED', note, adminId, targetUserId, section],
+        [targetStatus, dto.decision === 'APPROVED', note, reviewedByUuid, targetUserId, section],
       );
       if (upd.rowCount === 0) {
         await this.db.query(
@@ -158,7 +162,7 @@ export class AdminOnboardingService {
              status, overall_status, can_go_online, admin_remarks, remarks,
              reviewed_by, reviewed_at, created_at, updated_at
            ) VALUES ($1, $2, $2, $3, $4, $4, $4, $5, $6, $6, $7, NOW(), NOW(), NOW())`,
-          [targetDriverId, targetUserId, section, targetStatus, dto.decision === 'APPROVED', note, adminId],
+          [targetDriverId, targetUserId, section, targetStatus, dto.decision === 'APPROVED', note, reviewedByUuid],
         );
       }
     }
