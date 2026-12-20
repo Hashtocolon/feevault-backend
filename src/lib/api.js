@@ -63,6 +63,11 @@ export const adminApi = {
   customers: () => adminFetch('/admin/customers'),
   partners: () => adminFetch('/admin/partners'),
   verificationQueue: () => adminFetch('/admin/verification/queue'),
+  decideVerification: (itemId, body) =>
+    adminFetch(`/admin/verification/${encodeURIComponent(itemId)}/decision`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   incidents: () => adminFetch('/admin/incidents'),
   claims: () => adminFetch('/admin/claims'),
   customerPayments: () => adminFetch('/admin/finance/customer-payments'),

@@ -170,6 +170,99 @@ export default function Modal({ modal }) {
       );
     }
 
+    if (obj?.kind === 'partner_kyc') {
+      const docEntries = Object.entries(obj.docs || {}).filter(([, url]) => Boolean(url));
+      const secLabels = {
+        personalKyc: 'Personal & Aadhaar KYC',
+        vehicleKyc: 'Vehicle & RC KYC',
+        hygieneReefer: 'Hygiene & Reefer Certs',
+        bankPennyDrop: 'Bank Penny Drop',
+        backgroundCheck: 'Background & Consent',
+      };
+      const isVerified = String(obj.status || '').toUpperCase() === 'VERIFIED';
+      const handleDecide = async (decision) => {
+        try {
+          await adminApi.decideVerification(obj.id, {
+            decision,
+            reviewerNote: decision === 'APPROVED' ? 'Approved via Zoopp Control Tower' : 'Rejected via Zoopp Control Tower',
+          });
+          toast(`Partner ${decision === 'APPROVED' ? 'approved' : 'rejected'} (${obj.applicant})`);
+          closeModal();
+          obj.onUpdated?.();
+        } catch (e) {
+          toast(e.message || 'Could not update KYC status');
+        }
+      };
+
+      return (
+        <Shell
+          eyebrow={`Partner KYC · ${obj.partnerRole || 'DRIVER'}`}
+          title={obj.applicant || 'Driver Verification'}
+          onClose={closeModal}
+          footer={(
+            <>
+              <Button onClick={closeModal}>Close</Button>
+              {!isVerified && (
+                <Button variant="danger" onClick={() => handleDecide('REJECTED')}>Reject</Button>
+              )}
+              {!isVerified && (
+                <Button variant="success" onClick={() => handleDecide('APPROVED')}>Approve Driver</Button>
+              )}
+            </>
+          )}
+        >
+          <dl className="detail-grid" style={{ margin: 0 }}>
+            <div><dt>Full Name</dt><dd>{obj.applicant || '—'}</dd></div>
+            <div><dt>Phone</dt><dd className="mono">{obj.phone || '—'}</dd></div>
+            <div><dt>PAN Number</dt><dd className="mono">{obj.panNumber || '—'}</dd></div>
+            <div><dt>Driving Licence</dt><dd className="mono">{obj.dlNumber || '—'}</dd></div>
+            <div><dt>Vehicle Number</dt><dd className="mono">{obj.vehicleNumber || '—'}</dd></div>
+            <div><dt>Vehicle Class</dt><dd>{obj.vehicleClass || '—'}</dd></div>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <dt>Onboarding KYC Sections</dt>
+              <dd style={{ marginTop: 6, display: 'grid', gap: 6 }}>
+                {(obj.sections || []).map((s) => (
+                  <div key={s.section} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                    <span>{secLabels[s.section] || s.section}</span>
+                    <b style={{ color: s.status === 'VERIFIED' ? '#059669' : s.status === 'REJECTED' ? '#dc2626' : '#d97706' }}>
+                      {s.status}
+                    </b>
+                  </div>
+                ))}
+              </dd>
+            </div>
+            {docEntries.length > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <dt>Uploaded Documents</dt>
+                <dd style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {docEntries.map(([k, url]) => (
+                    <a
+                      key={k}
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 8,
+                        background: 'var(--tint, #f1f5f9)',
+                        border: '1px solid var(--line, #cbd5e1)',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: 'var(--accent, #0284c7)',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      {k} ↗
+                    </a>
+                  ))}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </Shell>
+      );
+    }
+
     const t = obj;
     const ref = t ? t.tripReference : modal.id;
     return (

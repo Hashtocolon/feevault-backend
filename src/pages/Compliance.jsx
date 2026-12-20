@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, BadgeCheck, Wallet, Hourglass, AlertCircle, Handshake, Truck, CalendarClock, Ban } from 'lucide-react';
+import { Plus, BadgeCheck, Wallet, Hourglass, AlertCircle, Handshake, Truck, CalendarClock, Ban, Check, X, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { Badge, Button, PageHeader, Progress, Stats, Tabs } from '../components/ui.jsx';
 import DataTable from '../components/DataTable.jsx';
@@ -167,14 +167,52 @@ const FLEET = [
 ];
 
 export function Partners() {
-  const { openForm, openReview } = useApp();
+  const { openForm, openDetail, toast } = useApp();
   const [partners, setPartners] = useState([]);
+  const [queue, setQueue] = useState([]);
 
-  useAutoRefresh(() => {
+  const loadPartners = () => {
     adminApi.partners().then((d) => {
       if (Array.isArray(d)) setPartners(d);
     }).catch(() => {});
-  }, 10000);
+    adminApi.verificationQueue().then((d) => {
+      if (Array.isArray(d)) setQueue(d);
+    }).catch(() => {});
+  };
+
+  useAutoRefresh(loadPartners, 10000);
+
+  const decide = async (item, decision) => {
+    try {
+      await adminApi.decideVerification(item.id, {
+        decision,
+        reviewerNote: decision === 'APPROVED' ? 'Approved via Zoopp Control Tower' : 'Rejected via Zoopp Control Tower',
+      });
+      toast(`Driver ${decision === 'APPROVED' ? 'approved & verified' : 'rejected'} (${item.applicant})`);
+      loadPartners();
+    } catch (e) {
+      toast(e.message || 'Could not update verification');
+    }
+  };
+
+  const pendingQueue = queue.filter((q) => q.status === 'PENDING_REVIEW');
+
+  const kycRows = queue.map((q) => {
+    const verifiedCount = (q.sections || []).filter((s) => s.status === 'VERIFIED').length;
+    return {
+      id: q.id,
+      applicant: q.applicant,
+      phone: q.phone,
+      role: q.partnerRole || 'OWNER_CUM_DRIVER',
+      vehicle: q.vehicleNumber || '—',
+      vehicleClass: q.vehicleClass || '—',
+      panDl: `${q.panNumber || '—'} · DL ${q.dlNumber || '—'}`,
+      progress: `${verifiedCount}/5 verified`,
+      status: q.status,
+      tone: q.status === 'VERIFIED' ? 'green' : q.status === 'REJECTED' ? 'red' : 'amber',
+      raw: q,
+    };
+  });
 
   const rows = partners.map((p) => ({
     id: p.vehicleNumber || p.partnerId,
@@ -188,32 +226,98 @@ export function Partners() {
     cTone: p.complianceStatus === 'VERIFIED' ? 'green' : 'amber',
     avail: p.activeTrips > 0 ? 'In transit' : p.dutyStatus === 'ONLINE' ? 'Available' : 'Offline',
     aTone: p.activeTrips > 0 ? 'blue' : p.dutyStatus === 'ONLINE' ? 'green' : 'amber',
+    raw: p,
   }));
 
   return (
     <>
       <PageHeader eyebrow="Supply / Carrier network" title="Partners & fleet"
-        description="Live drivers, owner-cum-drivers and vehicles registered in Zoopp Driver App.">
+        description="Live drivers, onboarding KYC approvals, and vehicles registered in Zoopp Driver App.">
         <Button variant="primary" icon={Plus} onClick={() => openForm('partner')}>Add partner</Button>
       </PageHeader>
       <Stats items={[
         { label: 'Total partners', value: String(rows.length), icon: Handshake, tone: 'green' },
+        { label: 'Pending KYC approval', value: String(pendingQueue.length), icon: ShieldCheck, tone: pendingQueue.length > 0 ? 'amber' : 'green' },
         { label: 'Online / available', value: String(rows.filter((r) => r.avail === 'Available').length), icon: Truck, tone: 'blue' },
-        { label: 'In transit', value: String(rows.filter((r) => r.avail === 'In transit').length), icon: CalendarClock, tone: 'amber' },
-        { label: 'Pending KYC', value: String(rows.filter((r) => r.cTone !== 'green').length), icon: Ban, tone: 'red' },
+        { label: 'In transit', value: String(rows.filter((r) => r.avail === 'In transit').length), icon: CalendarClock, tone: 'violet' },
       ]} />
-      <DataTable title="Fleet & partner register" rows={rows} search="Search vehicle / partner" exportName="fleet.csv"
-        filter={{ key: 'avail', label: 'All availability', options: ['Available', 'In transit', 'Offline'] }}
-        columns={[
-          { key: 'id', label: 'Vehicle', className: 'id' },
-          { key: 'partner', label: 'Partner / driver', render: (r) => (<><b>{r.partner}</b><span className="sec">{r.driver}</span></>) },
-          { key: 'cls', label: 'Class' },
-          { key: 'reefer', label: 'Rating', className: 'id' },
-          { key: 'hygiene', label: 'Role', render: (r) => <Badge tone={r.hTone}>{r.hygiene}</Badge> },
-          { key: 'compliance', label: 'KYC', render: (r) => <Badge tone={r.cTone}>{r.compliance}</Badge> },
-          { key: 'avail', label: 'Availability', render: (r) => <Badge tone={r.aTone}>{r.avail}</Badge> },
-          { label: 'Action', noExport: true, render: (r) => <Button size="sm" onClick={() => openReview(r.id)}>Manage</Button> },
-        ]} />
+
+      <Tabs items={[
+        { id: 'kyc', label: 'KYC verification queue', count: pendingQueue.length },
+        { id: 'fleet', label: 'Fleet & partner register', count: rows.length },
+      ]}>
+        {(tab) => (
+          <>
+            {tab === 'kyc' && (
+              <DataTable
+                title="Driver & partner KYC approval queue"
+                rows={kycRows}
+                search="Search driver / phone / vehicle / PAN"
+                exportName="partner-kyc-queue.csv"
+                filter={{ key: 'status', label: 'All status', options: ['PENDING_REVIEW', 'VERIFIED', 'REJECTED'] }}
+                columns={[
+                  { key: 'applicant', label: 'Driver / Partner', render: (r) => (<><b>{r.applicant}</b><span className="sec mono">{r.phone}</span></>) },
+                  { key: 'vehicle', label: 'Vehicle', render: (r) => (<><span className="mono">{r.vehicle}</span><span className="sec">{r.vehicleClass}</span></>) },
+                  { key: 'panDl', label: 'PAN / DL', className: 'id' },
+                  { key: 'progress', label: 'Sections', className: 'id' },
+                  { key: 'status', label: 'Status', render: (r) => <Badge tone={r.tone}>{r.status}</Badge> },
+                  {
+                    label: 'Action',
+                    noExport: true,
+                    render: (r) => (
+                      <div className="row-actions">
+                        <Button size="sm" onClick={() => openDetail({ kind: 'partner_kyc', ...r.raw, onUpdated: loadPartners })}>
+                          Inspect
+                        </Button>
+                        {r.status !== 'VERIFIED' && (
+                          <Button size="sm" variant="success" icon={Check} onClick={() => decide(r.raw, 'APPROVED')}>
+                            Approve
+                          </Button>
+                        )}
+                        {r.status !== 'REJECTED' && r.status !== 'VERIFIED' && (
+                          <Button size="sm" variant="danger" icon={X} onClick={() => decide(r.raw, 'REJECTED')}>
+                            Reject
+                          </Button>
+                        )}
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            )}
+
+            {tab === 'fleet' && (
+              <DataTable title="Fleet & partner register" rows={rows} search="Search vehicle / partner" exportName="fleet.csv"
+                filter={{ key: 'avail', label: 'All availability', options: ['Available', 'In transit', 'Offline'] }}
+                columns={[
+                  { key: 'id', label: 'Vehicle', className: 'id' },
+                  { key: 'partner', label: 'Partner / driver', render: (r) => (<><b>{r.partner}</b><span className="sec">{r.driver}</span></>) },
+                  { key: 'cls', label: 'Class' },
+                  { key: 'reefer', label: 'Rating', className: 'id' },
+                  { key: 'hygiene', label: 'Role', render: (r) => <Badge tone={r.hTone}>{r.hygiene}</Badge> },
+                  { key: 'compliance', label: 'KYC', render: (r) => <Badge tone={r.cTone}>{r.compliance}</Badge> },
+                  { key: 'avail', label: 'Availability', render: (r) => <Badge tone={r.aTone}>{r.avail}</Badge> },
+                  {
+                    label: 'Action',
+                    noExport: true,
+                    render: (r) => {
+                      const match = queue.find((q) => q.driverId === r.raw?.partnerId || q.phone === r.raw?.phone);
+                      return (
+                        <Button
+                          size="sm"
+                          onClick={() => openDetail(match ? { kind: 'partner_kyc', ...match, onUpdated: loadPartners } : { kind: 'partner_kyc', id: r.raw?.partnerId, applicant: r.partner, phone: r.raw?.phone, vehicleNumber: r.id, vehicleClass: r.cls, status: r.compliance, onUpdated: loadPartners })}
+                        >
+                          Inspect
+                        </Button>
+                      );
+                    },
+                  },
+                ]}
+              />
+            )}
+          </>
+        )}
+      </Tabs>
     </>
   );
 }
