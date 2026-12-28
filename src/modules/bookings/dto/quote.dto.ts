@@ -1,6 +1,6 @@
 import { IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min } from 'class-validator';
 
-export const HIRING_MODELS = ['on_call', 'dedicated_vehicle', 'monthly_contract', 'annual_contract'];
+export const HIRING_MODELS = ['on_call', 'ad_hoc_3pl', 'dedicated_vehicle', 'monthly_contract', 'annual_contract'];
 
 export class GenerateQuoteDto {
   @Matches(/^\d{6}$/, { message: 'Enter a valid 6-digit pickup pincode' })
@@ -18,9 +18,12 @@ export class GenerateQuoteDto {
   @IsNumber() @Min(0.1)
   totalWeightKg: number;
 
-  // Phase 1: one pickup and one drop only
-  @IsOptional() @IsInt() @Min(0) @Max(0)
+  // Supports 1 pickup/drop or multiple intermediate stops
+  @IsOptional() @IsInt() @Min(0) @Max(10)
   intermediateStopsCount?: number;
+
+  @IsOptional() @IsNumber()
+  distanceKm?: number;
 
   @IsOptional() @IsIn(HIRING_MODELS)
   hiringModel?: string;
