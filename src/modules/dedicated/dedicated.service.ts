@@ -157,6 +157,8 @@ export class DedicatedService {
       endDate = d.toISOString().slice(0, 10);
     }
 
+    const initialStatus = vendorId ? 'active' : 'pending_assignment';
+
     const res = await this.db.query(
       `INSERT INTO dedicated_contracts (
          customer_id,
@@ -178,7 +180,7 @@ export class DedicatedService {
          end_date,
          status
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'active')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        RETURNING *`,
       [
         customerId,
@@ -198,6 +200,7 @@ export class DedicatedService {
         Number(body.haltingRatePerHour ?? card.haltingRatePerHour),
         startDate,
         endDate,
+        initialStatus,
       ],
     );
 
@@ -628,6 +631,103 @@ export class DedicatedService {
 </html>`;
 
     return { success: true, html, invoice: r };
+  }
+
+  async adminListContracts() {
+    const [contracts, vehicles, drivers] = await Promise.all([
+      this.db.query(
+        `SELECT
+           dc.*,
+           cp.company_name AS customer_name,
+           cp.gstin AS customer_gstin,
+           v.registration_number AS vehicle_number,
+           d.full_name AS driver_name,
+           COALESCE((
+             SELECT SUM(dl.total_km)::int
+             FROM daily_duty_logs dl
+             WHERE dl.contract_id = dc.id
+               AND to_char(dl.log_date, 'YYYY-MM') = to_char(NOW(), 'YYYY-MM')
+           ), 0) AS current_month_km
+         FROM dedicated_contracts dc
+         LEFT JOIN customer_profiles cp ON cp.id = dc.customer_id
+         LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+         LEFT JOIN drivers d ON d.id = dc.assigned_driver_id
+         ORDER BY CASE WHEN dc.status = 'pending_assignment' THEN 0 ELSE 1 END, dc.created_at DESC`,
+      ),
+      this.db.query(
+        `SELECT id, registration_number, vehicle_class, owner_user_id, fleet_owner_user_id
+         FROM vehicles WHERE is_active = true ORDER BY registration_number ASC`,
+      ),
+      this.db.query(
+        `SELECT id, full_name, mobile_number, user_id
+         FROM drivers WHERE is_active = true ORDER BY full_name ASC`,
+      ),
+    ]);
+    return {
+      success: true,
+      data: {
+        contracts: contracts.rows,
+        vehicles: vehicles.rows,
+        drivers: drivers.rows,
+      },
+    };
+  }
+
+  async adminAssignContract(
+    contractId: string,
+    body: { assignedVehicleId: string; assignedDriverId?: string },
+  ) {
+    if (!body.assignedVehicleId) {
+      throw new BadRequestException('assignedVehicleId is required');
+    }
+    const veh = await this.db.query(
+      `SELECT id, owner_user_id, fleet_owner_user_id FROM vehicles WHERE id = $1 LIMIT 1`,
+      [body.assignedVehicleId],
+    );
+    if (veh.rows.length === 0) {
+      throw new NotFoundException('Vehicle not found');
+    }
+    const ownerUserId = veh.rows[0].fleet_owner_user_id || veh.rows[0].owner_user_id;
+    let vendorId: string | null = null;
+    if (ownerUserId) {
+      const vp = await this.db.query(
+        `SELECT id FROM vendor_profiles WHERE user_id = $1 LIMIT 1`,
+        [ownerUserId],
+      );
+      vendorId = vp.rows[0]?.id || null;
+    }
+
+    const res = await this.db.query(
+      `UPDATE dedicated_contracts
+       SET assigned_vehicle_id = $2,
+           assigned_driver_id = COALESCE($3, assigned_driver_id),
+           vendor_id = COALESCE($4, vendor_id),
+           status = 'active'
+       WHERE id = $1
+       RETURNING *`,
+      [contractId, body.assignedVehicleId, body.assignedDriverId || null, vendorId],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException('Dedicated contract not found');
+    }
+    return { success: true, data: res.rows[0] };
+  }
+
+  async adminListMisInvoices() {
+    const res = await this.db.query(
+      `SELECT
+         m.*,
+         cp.company_name AS customer_name,
+         v.registration_number AS vehicle_number,
+         dc.origin_address,
+         dc.destination_address
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       LEFT JOIN customer_profiles cp ON cp.id = dc.customer_id
+       LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+       ORDER BY m.billing_month DESC, m.created_at DESC`,
+    );
+    return { success: true, data: res.rows };
   }
 
   async requestDieselAdvance(

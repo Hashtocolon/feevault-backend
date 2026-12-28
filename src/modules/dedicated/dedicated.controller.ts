@@ -89,6 +89,27 @@ export class DedicatedController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('admin/dedicated/contracts')
+  adminListContracts() {
+    return this.dedicatedService.adminListContracts();
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('admin/dedicated/contracts/:contractId/assign')
+  adminAssignContract(
+    @Param('contractId') contractId: string,
+    @Body() body: { assignedVehicleId: string; assignedDriverId?: string },
+  ) {
+    return this.dedicatedService.adminAssignContract(contractId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('admin/dedicated/mis')
+  adminListMisInvoices() {
+    return this.dedicatedService.adminListMisInvoices();
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('finance/diesel-advances')
   requestDieselAdvance(@CurrentUser('id') userId: string, @Body() body: any) {
     return this.dedicatedService.requestDieselAdvance(userId, body);
