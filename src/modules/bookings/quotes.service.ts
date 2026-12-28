@@ -149,12 +149,12 @@ export class QuotesService {
          vehicle_class_id, temp_band_id, total_weight_kg, intermediate_stops_count, distance_km,
          line_items_json, currency, total_amount_minor, total_amount_formatted, expires_in_seconds,
          expires_at, hiring_model, contract_id, transit_hours)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,'INR',$13,$14,900,$15,$16,$17,$18)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$19,$11,$12,'INR',$13,$14,900,$15,$16,$17,$18)`,
       [
         quoteId, 'CR-QTE-' + randomBytes(4).toString('hex').toUpperCase(), tokenHash, userId, customerId,
         dto.originPincode, dto.destinationPincode, dto.vehicleClassId, dto.tempBandId, dto.totalWeightKg,
         km, JSON.stringify(lineItems), total, formatInr(total), expiresAt, hiringModel, contractId,
-        svc.estimatedTransitHours ?? null,
+        svc.estimatedTransitHours ?? null, extraStopsCount,
       ],
     );
 

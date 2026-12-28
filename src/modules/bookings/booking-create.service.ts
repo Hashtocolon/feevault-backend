@@ -197,7 +197,7 @@ export class BookingCreateService {
     const lines: any[] = typeof q.line_items_json === 'string' ? JSON.parse(q.line_items_json) : q.line_items_json;
     const amt = (code: string) => lines.filter((l) => l.code === code).reduce((a, l) => a + Number(l.amountMinor), 0);
     const fareBase = amt('base'), fareReefer = amt('reefer'), fareTolls = amt('tolls');
-    const fareGst = amt('gst'), fareOther = amt('precooling');
+    const fareGst = amt('gst'), fareOther = amt('precooling') + amt('extra_stops');
     const total = Number(q.total_amount_minor);
     if (fareBase + fareReefer + fareTolls + fareGst + fareOther !== total) {
       throw new ServiceUnavailableException({ code: 'QUOTE_CORRUPT', message: 'The quote lines do not add up. Please get a new quote.' });
