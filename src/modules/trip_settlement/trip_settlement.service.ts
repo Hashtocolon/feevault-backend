@@ -77,7 +77,7 @@ export class TripSettlementService {
             reefer_surcharge_inr +
             detention_compensation_inr +
             temp_compliance_bonus_inr
-          ) * 0.01,
+          ) * 0.02,
           2
         ) AS calculated_tds_inr
 
@@ -128,7 +128,7 @@ export class TripSettlementService {
       const approvedExpenses = Number(((Number(expRes.rows[0]?.other_minor || 0)) / 100).toFixed(2));
       const taxableEarnings = baseFreight + reeferSurcharge;
       const commission = Number((taxableEarnings * 0.12).toFixed(2));
-      const tds = Number((taxableEarnings * 0.01).toFixed(2));
+      const tds = Number((taxableEarnings * 0.02).toFixed(2));
       const gross = Number((taxableEarnings + approvedTolls + approvedExpenses).toFixed(2));
       const netPayable = Number((gross - commission - tds).toFixed(2));
 
@@ -153,7 +153,7 @@ export class TripSettlementService {
             platformCommissionInr: commission,
             platformCommissionPercent: 12,
             tdsInr: tds,
-            tdsSection: 'Section 194C (1%)',
+            tdsSection: 'Section 194C (2%)',
             fuelAdvanceDeductedInr: 0,
             disputedHoldAmountInr: 0,
             totalDeductionsInr: Number((commission + tds).toFixed(2)),

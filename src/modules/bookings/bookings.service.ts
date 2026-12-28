@@ -15,18 +15,46 @@ export class BookingsService {
     const {
       originPincode,
       destinationPincode,
+      hiringModel = 'on_call',
+      distanceKm: rawDistanceKm,
       vehicleClassId = 'eicher_20ft',
       tempBandId = 'deep_frozen',
       totalWeightKg = 4600,
       intermediateStopsCount = 0,
     } = body;
 
-    const distanceKm = 980; // Mumbai to Bangalore standard cold corridor
-    const baseFareMinor = 2850000; // ₹28,500
-    const reeferSurchargeMinor = 480000; // ₹4,800
-    const preCoolingFeeMinor = 120000; // ₹1,200
-    const tollsMinor = 245000; // ₹2,450
-    const subtotalMinor = baseFareMinor + reeferSurchargeMinor + preCoolingFeeMinor + tollsMinor;
+    const distanceKm = Math.max(1, Math.round(Number(rawDistanceKm) || 50));
+
+    if (hiringModel === 'on_call' && distanceKm > 100) {
+      throw new BadRequestException(
+        `Route is ${distanceKm} km, which is over the 100 km Local Spot Hire limit. Please switch to Ad-Hoc / 3PL for live price quotes.`,
+      );
+    }
+
+    // Dynamic local spot-hire slab & per-km rates by truck size (in paise/minor units)
+    const RATE_BY_CLASS: Record<string, { base50Minor: number; perKmMinor: number; label: string }> = {
+      tata_407_14ft: { base50Minor: 300000, perKmMinor: 4500, label: '14 ft Reefer' },
+      eicher_20ft: { base50Minor: 420000, perKmMinor: 5500, label: '20 ft Reefer' },
+      bharatbenz_24ft: { base50Minor: 550000, perKmMinor: 6800, label: '24 ft Reefer' },
+      multi_axle_32ft: { base50Minor: 720000, perKmMinor: 8500, label: '32 ft Reefer' },
+    };
+    const rate = RATE_BY_CLASS[vehicleClassId] || RATE_BY_CLASS.eicher_20ft;
+
+    const extraKm = hiringModel === 'on_call' ? Math.max(0, distanceKm - 50) : distanceKm;
+    const baseFareMinor =
+      hiringModel === 'on_call'
+        ? rate.base50Minor + extraKm * rate.perKmMinor
+        : distanceKm * rate.perKmMinor;
+
+    const isFrozen =
+      String(tempBandId).toLowerCase().includes('frozen') ||
+      String(tempBandId).toLowerCase().includes('ultra');
+    const reeferSurchargeMinor = isFrozen
+      ? Math.round(baseFareMinor * 0.15)
+      : Math.round(baseFareMinor * 0.08);
+    const extraStopsMinor = Math.max(0, Number(intermediateStopsCount) || 0) * 50000; // ₹500 per extra stop
+    const tollsMinor = hiringModel === 'on_call' ? 0 : Math.round(distanceKm * 250);
+    const subtotalMinor = baseFareMinor + reeferSurchargeMinor + extraStopsMinor + tollsMinor;
     const gstMinor = Math.round(subtotalMinor * 0.18);
     const totalAmountMinor = subtotalMinor + gstMinor;
 
@@ -37,11 +65,42 @@ export class BookingsService {
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
     const lineItems = [
-      { label: 'Base FTL Freight (~980 km)', amountMinor: baseFareMinor, formatted: '₹28,500' },
-      { label: 'Reefer Cooling Fuel Surcharge (-18°C)', amountMinor: reeferSurchargeMinor, formatted: '₹4,800' },
-      { label: 'Pre-Cooling & Dual IoT Hardware Fee', amountMinor: preCoolingFeeMinor, formatted: '₹1,200' },
-      { label: 'FASTag National Tolls (Pass-through)', amountMinor: tollsMinor, formatted: '₹2,450' },
-      { label: 'GST @ 18% (Input Tax Credit)', amountMinor: gstMinor, formatted: `₹${(gstMinor / 100).toLocaleString('en-IN')}` },
+      {
+        label:
+          hiringModel === 'on_call'
+            ? `${rate.label} Local Spot Slab (${distanceKm} km)`
+            : `${rate.label} Base Freight (${distanceKm} km)`,
+        amountMinor: baseFareMinor,
+        formatted: `₹${(baseFareMinor / 100).toLocaleString('en-IN')}`,
+      },
+      {
+        label: isFrozen ? 'Reefer Cooling (Frozen)' : 'Reefer Cooling (Chilled / Ambient)',
+        amountMinor: reeferSurchargeMinor,
+        formatted: `₹${(reeferSurchargeMinor / 100).toLocaleString('en-IN')}`,
+      },
+      ...(extraStopsMinor > 0
+        ? [
+            {
+              label: `Extra Pickup/Drop Stops (${intermediateStopsCount})`,
+              amountMinor: extraStopsMinor,
+              formatted: `₹${(extraStopsMinor / 100).toLocaleString('en-IN')}`,
+            },
+          ]
+        : []),
+      ...(tollsMinor > 0
+        ? [
+            {
+              label: 'Estimated Highway Tolls',
+              amountMinor: tollsMinor,
+              formatted: `₹${(tollsMinor / 100).toLocaleString('en-IN')}`,
+            },
+          ]
+        : []),
+      {
+        label: 'GST @ 18% (Input Tax Credit)',
+        amountMinor: gstMinor,
+        formatted: `₹${(gstMinor / 100).toLocaleString('en-IN')}`,
+      },
     ];
 
     await this.db.query(

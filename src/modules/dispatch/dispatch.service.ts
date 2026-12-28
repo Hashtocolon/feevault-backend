@@ -57,14 +57,16 @@ export class DispatchService {
   async startDispatch(bookingId: string) {
     console.log('startDispatch called for', bookingId);
     const b = (await this.db.query(
-      `SELECT booking_ref, vehicle_class, sla_min_temp_c, sla_max_temp_c,
+      `SELECT booking_ref, hiring_model, vehicle_class, sla_min_temp_c, sla_max_temp_c,
               origin_address, destination_address, fare_total_minor, target_setpoint_c
        FROM bookings WHERE id = $1`,
       [bookingId],
     )).rows[0];
     if (!b) return;
 
-    // Select ONE best eligible online driver so the booking request goes to one driver only
+    const isLocalSpotHire = String(b.hiring_model || 'on_call').toLowerCase() === 'on_call';
+
+    // Select ONE best eligible online driver (exact truck class + temp capability; no 3PL for Local Spot Hire)
     const driverRes = await this.db.query(
       `SELECT d.id AS driver_id, d.user_id AS driver_user_id, v.id AS vehicle_id, v.fleet_id
        FROM drivers d
@@ -72,6 +74,7 @@ export class DispatchService {
        WHERE d.is_active = true
          AND UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND v.is_active = true
+         AND ($4::boolean = false OR COALESCE(UPPER(d.partner_role), '') <> 'AGGREGATOR')
          AND v.vehicle_class = $1
          AND v.min_temp_c <= $2
          AND v.max_temp_c >= $3
@@ -85,7 +88,7 @@ export class DispatchService {
                 COALESCE(d.average_rating, 5) DESC,
                 d.created_at ASC
        LIMIT 1`,
-      [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c],
+      [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c, isLocalSpotHire],
     );
 
     const targetDriver = driverRes.rows[0] || null;
