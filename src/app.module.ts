@@ -39,6 +39,8 @@ import { AdminOnboardingModule } from './modules/admin_onboarding/admin_onboardi
 import { AdminQualityModule } from './modules/admin_quality/admin_quality.module';
 import { AdminFinanceModule } from './modules/admin_finance/admin_finance.module';
 import { AdminGovernanceModule } from './modules/admin_governance/admin_governance.module';
+import { ExchangeModule } from './modules/exchange/exchange.module';
+import { DedicatedModule } from './modules/dedicated/dedicated.module';
 
 @Module({
   imports: [
@@ -85,6 +87,8 @@ import { AdminGovernanceModule } from './modules/admin_governance/admin_governan
     AdminQualityModule,
     AdminFinanceModule,
     AdminGovernanceModule,
+    ExchangeModule,
+    DedicatedModule,
   ],
 })
 export class AppModule {}

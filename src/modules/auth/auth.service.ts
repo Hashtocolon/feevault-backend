@@ -43,45 +43,50 @@ export class AuthService implements OnModuleInit {
 
   async sendOtp(rawMobile: string, channel = 'sms', role = 'customer') {
     const mobileNumber = this.normalizeMobile(rawMobile);
+    const bypassRateLimit =
+      process.env.NODE_ENV !== 'production' ||
+      process.env.OTP_DISABLE_RATE_LIMIT === 'true';
 
-    // Rate limit 1: 30-second resend cooldown
-    const recentRes = await this.db.query(
-      `SELECT EXTRACT(EPOCH FROM (NOW() - created_at)) AS elapsed_s
-       FROM auth_otps
-       WHERE mobile_number = $1
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [mobileNumber],
-    );
-    const elapsed = recentRes.rows[0]?.elapsed_s;
-    if (elapsed !== undefined && Number(elapsed) < 30) {
-      const retryAfterSeconds = Math.max(1, Math.ceil(30 - Number(elapsed)));
-      throw new HttpException(
-        {
-          code: 'OTP_COOLDOWN',
-          message: `Please wait ${retryAfterSeconds}s before requesting another OTP.`,
-          retryAfterSeconds,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
+    if (!bypassRateLimit) {
+      // Rate limit 1: 30-second resend cooldown
+      const recentRes = await this.db.query(
+        `SELECT EXTRACT(EPOCH FROM (NOW() - created_at)) AS elapsed_s
+         FROM auth_otps
+         WHERE mobile_number = $1
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [mobileNumber],
       );
-    }
+      const elapsed = recentRes.rows[0]?.elapsed_s;
+      if (elapsed !== undefined && Number(elapsed) < 30) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(30 - Number(elapsed)));
+        throw new HttpException(
+          {
+            code: 'OTP_COOLDOWN',
+            message: `Please wait ${retryAfterSeconds}s before requesting another OTP.`,
+            retryAfterSeconds,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
 
-    // Rate limit 2: Max 5 OTP sends per hour
-    const hourlyRes = await this.db.query(
-      `SELECT COUNT(*)::int AS cnt
-       FROM auth_otps
-       WHERE mobile_number = $1
-         AND created_at > NOW() - INTERVAL '1 hour'`,
-      [mobileNumber],
-    );
-    if (Number(hourlyRes.rows[0]?.cnt || 0) >= 5) {
-      throw new HttpException(
-        {
-          code: 'OTP_HOURLY_LIMIT',
-          message: 'Maximum OTP limit reached for this hour. Please try again later.',
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
+      // Rate limit 2: Max 5 OTP sends per hour
+      const hourlyRes = await this.db.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM auth_otps
+         WHERE mobile_number = $1
+           AND created_at > NOW() - INTERVAL '1 hour'`,
+        [mobileNumber],
       );
+      if (Number(hourlyRes.rows[0]?.cnt || 0) >= 5) {
+        throw new HttpException(
+          {
+            code: 'OTP_HOURLY_LIMIT',
+            message: 'Maximum OTP limit reached for this hour. Please try again later.',
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();

@@ -576,7 +576,8 @@ export class DriverService {
         [userId],
       );
 
-      const requiredSections = isEmployedDriver
+      const is3PL = partnerRole === 'AGGREGATOR';
+      const requiredSections = isEmployedDriver || is3PL
         ? ['personalKyc', 'bankPennyDrop', 'backgroundCheck']
         : [
             'personalKyc',
@@ -927,24 +928,23 @@ export class DriverService {
     body: { partnerRole: string },
   ) {
     const allowedRoles = [
-      'DRIVER',
       'FLEET_OWNER',
       'OWNER_CUM_DRIVER',
       'AGGREGATOR',
     ];
 
-    const partnerRole = body?.partnerRole?.trim().toUpperCase();
+    let partnerRole = body?.partnerRole?.trim().toUpperCase();
+    if (partnerRole === '3PL' || partnerRole === 'THREE_PL' || partnerRole === '3PL_AGENT') {
+      partnerRole = 'AGGREGATOR';
+    }
 
     if (!allowedRoles.includes(partnerRole)) {
       throw new BadRequestException(
-        'Invalid partner role. Allowed roles: DRIVER, FLEET_OWNER, OWNER_CUM_DRIVER, AGGREGATOR',
+        'Invalid partner role. Allowed roles: FLEET_OWNER, OWNER_CUM_DRIVER, AGGREGATOR',
       );
     }
 
-    const nextStep =
-      partnerRole === 'DRIVER'
-        ? 'LINK_FLEET'
-        : 'PERSONAL_KYC';
+    const nextStep = 'PERSONAL_KYC';
 
     // Save role in users table
     const userResult = await this.db.query(
@@ -987,6 +987,23 @@ export class DriverService {
     } else {
       await this.ensureDriverRow(userId, partnerRole);
     }
+
+    // Sync into vendor_profiles table
+    const vendorType =
+      partnerRole === 'FLEET_OWNER'
+        ? 'fleet_owner'
+        : partnerRole === 'OWNER_CUM_DRIVER'
+          ? 'driver_cum_owner'
+          : '3pl_agent';
+    await this.db
+      .query(
+        `INSERT INTO vendor_profiles (user_id, vendor_type)
+         VALUES ($1, $2)
+         ON CONFLICT (user_id)
+         DO UPDATE SET vendor_type = EXCLUDED.vendor_type`,
+        [userId, vendorType],
+      )
+      .catch(() => {});
 
     return {
       userId,
@@ -1235,10 +1252,22 @@ export class DriverService {
       );
     }
 
-    if (!isValidDate(dlExpiryDate)) {
-      throw new BadRequestException(
-        'DL expiry date must be in YYYY-MM-DD format',
-      );
+    // Check partner role early so 3PL / AGGREGATOR does not require a Driving Licence
+    const roleCheckResult = await this.db.query(
+      `SELECT partner_role FROM users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    const earlyPartnerRole = String(
+      roleCheckResult.rows[0]?.partner_role || '',
+    ).toUpperCase();
+    const is3plApplicant = earlyPartnerRole === 'AGGREGATOR';
+
+    if (!is3plApplicant) {
+      if (!isValidDate(dlExpiryDate)) {
+        throw new BadRequestException(
+          'DL expiry date must be in YYYY-MM-DD format',
+        );
+      }
     }
 
     const today = new Date().toISOString().slice(0, 10);
@@ -1249,20 +1278,22 @@ export class DriverService {
       );
     }
 
-    if (dlExpiryDate <= today) {
-      throw new BadRequestException(
-        'Driving License must have a future expiry date',
-      );
-    }
+    if (!is3plApplicant) {
+      if (dlExpiryDate <= today) {
+        throw new BadRequestException(
+          'Driving License must have a future expiry date',
+        );
+      }
 
-    if (
-      dlNumber.length < 5 ||
-      dlNumber.length > 25 ||
-      !/^[A-Z0-9/-]+$/.test(dlNumber)
-    ) {
-      throw new BadRequestException(
-        'Invalid Driving License number',
-      );
+      if (
+        dlNumber.length < 5 ||
+        dlNumber.length > 25 ||
+        !/^[A-Z0-9/-]+$/.test(dlNumber)
+      ) {
+        throw new BadRequestException(
+          'Invalid Driving License number',
+        );
+      }
     }
 
     // Validate uploaded photos
@@ -1270,17 +1301,17 @@ export class DriverService {
     const dlFrontPhoto = files?.dlFrontPhoto?.[0];
     const dlBackPhoto = files?.dlBackPhoto?.[0];
 
-    if (!aadhaarPhoto || !dlFrontPhoto || !dlBackPhoto) {
+    if (!aadhaarPhoto || (!is3plApplicant && (!dlFrontPhoto || !dlBackPhoto))) {
       throw new BadRequestException(
-        'Aadhaar front, DL front and DL back photos are all required',
+        is3plApplicant
+          ? 'Aadhaar front photo is required'
+          : 'Aadhaar front, DL front and DL back photos are all required',
       );
     }
 
-    const uploadedPhotos = [
-      aadhaarPhoto,
-      dlFrontPhoto,
-      dlBackPhoto,
-    ];
+    const uploadedPhotos = [aadhaarPhoto, dlFrontPhoto, dlBackPhoto].filter(
+      Boolean,
+    );
 
     // Verify the actual image signatures
     const isValidImage = (file: any) => {
@@ -1425,11 +1456,13 @@ export class DriverService {
       const aadhaarPhotoPath =
         await savePrivateImage(aadhaarPhoto);
 
-      const dlFrontPhotoPath =
-        await savePrivateImage(dlFrontPhoto);
+      const dlFrontPhotoPath = dlFrontPhoto
+        ? await savePrivateImage(dlFrontPhoto)
+        : null;
 
-      const dlBackPhotoPath =
-        await savePrivateImage(dlBackPhoto);
+      const dlBackPhotoPath = dlBackPhoto
+        ? await savePrivateImage(dlBackPhoto)
+        : null;
 
       // Update existing profile, or create a new one
       const profileUpdate = await this.db.query(
@@ -1445,7 +1478,7 @@ export class DriverService {
              dl_front_photo_url = $9,
              dl_back_photo_url = $10,
              kyc_status = 'SUBMITTED',
-             partner_role = 'DRIVER',
+             partner_role = COALESCE(NULLIF($14, ''), partner_role),
              fleet_id = $11,
              fleet_link_status = $12,
              updated_at = NOW()
@@ -1458,13 +1491,14 @@ export class DriverService {
           panNumber,
           aadhaarNumber,
           aadhaarPhotoPath,
-          dlNumber,
-          dlExpiryDate,
+          dlNumber || null,
+          dlExpiryDate || null,
           dlFrontPhotoPath,
           dlBackPhotoPath,
           fleetId,
           fleetLinkStatus,
           userId,
+          earlyPartnerRole,
         ],
       );
 
@@ -1529,14 +1563,21 @@ export class DriverService {
         ],
       );
 
+      const nextOnboardingStep =
+        String(user.partner_role || '').toUpperCase() === 'AGGREGATOR'
+          ? 'BANK_PAYOUT_VERIFICATION'
+          : String(user.partner_role || '').toUpperCase() === 'DRIVER'
+            ? 'BACKGROUND_CHECK'
+            : 'VEHICLE_KYC';
+
       // Move user to the next onboarding step
       await this.db.query(
         `UPDATE users
          SET full_name = $1,
-             onboarding_step = 'VEHICLE_KYC',
+             onboarding_step = $2,
              updated_at = NOW()
-         WHERE id = $2`,
-        [fullName, userId],
+         WHERE id = $3`,
+        [fullName, nextOnboardingStep, userId],
       );
 
       if (avatarUrl) {
@@ -1557,10 +1598,7 @@ export class DriverService {
         dlExpiryDate,
         kycStatus: 'SUBMITTED',
         ...(avatarUrl ? { avatarUrl } : {}),
-        nextStep:
-          String(user.partner_role || '').toUpperCase() === 'DRIVER'
-            ? 'BACKGROUND_CHECK'
-            : 'VEHICLE_KYC',
+        nextStep: nextOnboardingStep,
       };
     } catch (error) {
       // Remove uploaded files if database saving fails
@@ -13466,6 +13504,7 @@ export class DriverService {
 
     const partnerRole = String(userResult.rows[0].partner_role || '').toUpperCase();
     const isEmployedDriver = partnerRole === 'DRIVER';
+    const is3PL = partnerRole === 'AGGREGATOR';
 
     const sections = [
       {
@@ -13481,7 +13520,7 @@ export class DriverService {
         fixScreen: 's-vehicle-kyc',
         resubmitEndpoint:
           '/api/v1/driver/kyc/vehicle',
-        notApplicable: isEmployedDriver,
+        notApplicable: isEmployedDriver || is3PL,
       },
       {
         key: 'hygieneReefer',
@@ -13489,7 +13528,7 @@ export class DriverService {
         fixScreen: 's-hygiene-reefer',
         resubmitEndpoint:
           '/api/v1/driver/kyc/reefer-hygiene',
-        notApplicable: isEmployedDriver,
+        notApplicable: isEmployedDriver || is3PL,
       },
       {
         key: 'bankPennyDrop',

@@ -638,6 +638,165 @@ CREATE INDEX idx_support_customer ON support_tickets(customer_id, status);
 CREATE INDEX idx_dpdp_customer ON dpdp_consents(customer_id);
 
 -- =====================================================================
+-- 16. VENDOR PROFILES, DEDICATED CONTRACTS, AD-HOC & 3PL EXCHANGE
+-- =====================================================================
+
+-- 1. Vendor Profiles (Driver-cum-Owner, Fleet Owner, 3PL + Blacklist)
+CREATE TABLE IF NOT EXISTS vendor_profiles (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    vendor_type VARCHAR(30) NOT NULL CHECK (vendor_type IN ('driver_cum_owner', 'fleet_owner', '3pl_agent')),
+    company_name VARCHAR(150),
+    driver_join_code VARCHAR(20) UNIQUE,
+    is_blacklisted BOOLEAN DEFAULT FALSE,
+    blacklist_reason TEXT,
+    blacklisted_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2. Dedicated Monthly Contracts (1-Year Agreement)
+CREATE TABLE IF NOT EXISTS dedicated_contracts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    master_contract_id UUID REFERENCES master_contracts(id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES customer_profiles(id),
+    vendor_id UUID NOT NULL REFERENCES vendor_profiles(id),
+    assigned_vehicle_id UUID REFERENCES vehicles(id),
+    assigned_driver_id UUID REFERENCES drivers(id),
+    monthly_min_rent NUMERIC(12, 2) NOT NULL,
+    included_km_per_month INT DEFAULT 3000,
+    extra_km_rate NUMERIC(10, 2) NOT NULL,
+    daily_shift_hours INT DEFAULT 12,
+    ot_rate_per_hour NUMERIC(10, 2) NOT NULL,
+    halting_rate_per_hour NUMERIC(10, 2) NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    status VARCHAR(20) DEFAULT 'active',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. Daily Duty Logs (Start KM -> End KM, OT, Halting, Replacements)
+CREATE TABLE IF NOT EXISTS daily_duty_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    contract_id UUID REFERENCES dedicated_contracts(id) ON DELETE CASCADE,
+    booking_id UUID REFERENCES bookings(id) ON DELETE CASCADE,
+    vehicle_id UUID NOT NULL REFERENCES vehicles(id),
+    driver_id UUID NOT NULL REFERENCES drivers(id),
+    log_date DATE NOT NULL,
+    start_km INT NOT NULL,
+    end_km INT NOT NULL,
+    total_km INT GENERATED ALWAYS AS (end_km - start_km) STORED,
+    duty_hours NUMERIC(5, 2) DEFAULT 0,
+    ot_hours NUMERIC(5, 2) DEFAULT 0,
+    halting_hours NUMERIC(5, 2) DEFAULT 0,
+    is_replacement BOOLEAN DEFAULT FALSE,
+    replacement_note TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 4. FASTag Toll Transactions (Auto-Synced from FASTag API)
+CREATE TABLE IF NOT EXISTS fastag_toll_transactions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    vehicle_id UUID NOT NULL REFERENCES vehicles(id),
+    contract_id UUID REFERENCES dedicated_contracts(id),
+    booking_id UUID REFERENCES bookings(id),
+    toll_plaza_name VARCHAR(150) NOT NULL,
+    toll_amount NUMERIC(10, 2) NOT NULL,
+    crossed_at TIMESTAMPTZ NOT NULL,
+    external_txn_id VARCHAR(100) UNIQUE,
+    synced_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 5. Monthly MIS & Final Bills (Client Approval + GTA Milk Bills)
+CREATE TABLE IF NOT EXISTS monthly_mis_invoices (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    contract_id UUID NOT NULL REFERENCES dedicated_contracts(id),
+    billing_month VARCHAR(7) NOT NULL,
+    total_km_run INT NOT NULL,
+    extra_km INT DEFAULT 0,
+    base_rent NUMERIC(12, 2) NOT NULL,
+    extra_km_amount NUMERIC(12, 2) DEFAULT 0,
+    ot_amount NUMERIC(12, 2) DEFAULT 0,
+    halting_amount NUMERIC(12, 2) DEFAULT 0,
+    fastag_toll_total NUMERIC(12, 2) DEFAULT 0,
+    total_bill_amount NUMERIC(12, 2) NOT NULL,
+    is_milk_gta BOOLEAN DEFAULT FALSE,
+    client_status VARCHAR(20) DEFAULT 'pending' CHECK (client_status IN ('pending', 'approved', 'disputed')),
+    approved_at TIMESTAMPTZ,
+    paid_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 6. Diesel Advances (Driver Cash Upfront, Deducted at Month-End)
+CREATE TABLE IF NOT EXISTS diesel_advances (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    driver_id UUID NOT NULL REFERENCES drivers(id),
+    contract_id UUID REFERENCES dedicated_contracts(id),
+    booking_id UUID REFERENCES bookings(id),
+    amount NUMERIC(10, 2) NOT NULL,
+    status VARCHAR(20) DEFAULT 'requested' CHECK (status IN ('requested', 'approved', 'paid', 'deducted', 'rejected')),
+    deducted_in_mis_id UUID REFERENCES monthly_mis_invoices(id),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 7. Load & Free Truck Posts (Replaces WhatsApp Groups)
+CREATE TABLE IF NOT EXISTS load_and_truck_posts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    posted_by_user_id UUID NOT NULL REFERENCES users(id),
+    post_type VARCHAR(20) NOT NULL CHECK (post_type IN ('need_truck', 'free_truck')),
+    origin_city VARCHAR(100) NOT NULL,
+    destination_city VARCHAR(100),
+    preferred_direction VARCHAR(100),
+    vehicle_size_ft INT NOT NULL,
+    capacity_mt NUMERIC(6, 2),
+    required_temp_c NUMERIC(5, 2),
+    time_window_note TEXT,
+    status VARCHAR(20) DEFAULT 'open' CHECK (status IN ('open', 'booked', 'closed', 'expired')),
+    closed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 8. Ad-Hoc Price Quotes / Bids (Owners & 3PLs Quote Price)
+CREATE TABLE IF NOT EXISTS ad_hoc_bids (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id UUID NOT NULL REFERENCES load_and_truck_posts(id) ON DELETE CASCADE,
+    vendor_id UUID NOT NULL REFERENCES vendor_profiles(id),
+    quoted_price NUMERIC(12, 2) NOT NULL,
+    zoopp_commission_pct NUMERIC(5, 2) DEFAULT 10.00,
+    status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+    assigned_vehicle_number VARCHAR(30),
+    assigned_driver_name VARCHAR(120),
+    assigned_driver_phone VARCHAR(20),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 8b. Pre-Booking In-App Chat on Exchange Posts (Numbers Hidden)
+CREATE TABLE IF NOT EXISTS exchange_post_messages (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id UUID NOT NULL REFERENCES load_and_truck_posts(id) ON DELETE CASCADE,
+    sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_text TEXT NOT NULL,
+    sent_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 9. One-Time Live Tracking Links (WhatsApp Link Locks After Closing)
+CREATE TABLE IF NOT EXISTS tracking_share_links (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    share_token VARCHAR(120) UNIQUE NOT NULL,
+    opened_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
+    is_expired BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Indexes for Section 16 tables
+CREATE INDEX IF NOT EXISTS idx_vendor_profiles_user ON vendor_profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_dedicated_contracts_customer ON dedicated_contracts(customer_id, status);
+CREATE INDEX IF NOT EXISTS idx_daily_duty_logs_contract_date ON daily_duty_logs(contract_id, log_date);
+CREATE INDEX IF NOT EXISTS idx_load_posts_city_status ON load_and_truck_posts(origin_city, status);
+CREATE INDEX IF NOT EXISTS idx_tracking_share_token ON tracking_share_links(share_token);
+
+-- =====================================================================
 -- SCHEMA COMPLETED SUCCESSFULLY
 -- =====================================================================
 

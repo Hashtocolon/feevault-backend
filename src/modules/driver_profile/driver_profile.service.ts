@@ -181,7 +181,7 @@ export class DriverProfileService {
               : effectiveRole === 'OWNER_CUM_DRIVER'
                 ? 'Owner Cum Driver'
                 : effectiveRole === 'AGGREGATOR'
-                  ? 'Fleet Aggregator'
+                  ? '3PL Agent / Middleman'
                   : 'Employed Fleet Driver',
           preferredLanguage: language,
           preferredLanguageLabel: this.getLanguageLabel(language),

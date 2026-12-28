@@ -74,6 +74,10 @@ export class AdminOnboardingService {
     const required = ['personalKyc', 'vehicleKyc', 'hygieneReefer', 'bankPennyDrop', 'backgroundCheck'];
 
     return result.rows.map((row: any) => {
+      const is3PL = String(row.partner_role || '').toUpperCase() === 'AGGREGATOR';
+      const rowRequired = is3PL
+        ? ['personalKyc', 'bankPennyDrop', 'backgroundCheck']
+        : required;
       const secs = Array.isArray(row.sections_json) ? row.sections_json : [];
       const secMap = new Map<string, any>(secs.map((s: any) => [s.section, s]));
       const submittedFallback: Record<string, boolean> = {
@@ -83,7 +87,7 @@ export class AdminOnboardingService {
         bankPennyDrop: String(row.driver_kyc_status || '').toUpperCase() === 'SUBMITTED',
         backgroundCheck: String(row.driver_kyc_status || '').toUpperCase() === 'SUBMITTED',
       };
-      const sections = required.map((key) => {
+      const sections = rowRequired.map((key) => {
         const rawStatus = secMap.get(key)?.status;
         const resolved = rawStatus
           ? String(rawStatus).toUpperCase()
