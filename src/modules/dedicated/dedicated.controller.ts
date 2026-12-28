@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -14,6 +15,15 @@ import { DedicatedService } from './dedicated.service';
 @Controller()
 export class DedicatedController {
   constructor(private readonly dedicatedService: DedicatedService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Get('dedicated/rate-card')
+  getRateCard(
+    @Query('vehicleClassId') vehicleClassId?: string,
+    @Query('contractDuration') contractDuration?: string,
+  ) {
+    return this.dedicatedService.getRateCard(vehicleClassId, contractDuration);
+  }
 
   @UseGuards(JwtAuthGuard)
   @Post('dedicated/contracts')
@@ -61,6 +71,21 @@ export class DedicatedController {
   @Patch('dedicated/mis/:misId/approve')
   approveMis(@Param('misId') misId: string, @Body() body: any) {
     return this.dedicatedService.approveMis(misId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('dedicated/mis')
+  listMisInvoices(@CurrentUser('id') userId: string) {
+    return this.dedicatedService.listMisInvoices(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('dedicated/mis/:misId/bill-html')
+  getMisBillHtml(
+    @CurrentUser('id') userId: string,
+    @Param('misId') misId: string,
+  ) {
+    return this.dedicatedService.getMisBillHtml(userId, misId);
   }
 
   @UseGuards(JwtAuthGuard)

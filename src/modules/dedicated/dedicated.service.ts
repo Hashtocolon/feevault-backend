@@ -8,42 +8,153 @@ import {
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 
+const DEDICATED_RATE_CARDS: Record<
+  string,
+  {
+    label: string;
+    monthlyMinRent: number;
+    includedKmPerMonth: number;
+    extraKmRate: number;
+    dailyShiftHours: number;
+    otRatePerHour: number;
+    haltingRatePerHour: number;
+  }
+> = {
+  vclass_tata_407: {
+    label: 'Tata 407 Mini Reefer (14 ft)',
+    monthlyMinRent: 85000,
+    includedKmPerMonth: 3000,
+    extraKmRate: 25,
+    dailyShiftHours: 12,
+    otRatePerHour: 300,
+    haltingRatePerHour: 300,
+  },
+  vclass_eicher_17ft: {
+    label: 'Eicher 17 ft Reefer',
+    monthlyMinRent: 95000,
+    includedKmPerMonth: 3000,
+    extraKmRate: 28,
+    dailyShiftHours: 12,
+    otRatePerHour: 300,
+    haltingRatePerHour: 300,
+  },
+  vclass_20ft_sr: {
+    label: '20 ft Single-Temp Reefer',
+    monthlyMinRent: 110000,
+    includedKmPerMonth: 3000,
+    extraKmRate: 32,
+    dailyShiftHours: 12,
+    otRatePerHour: 350,
+    haltingRatePerHour: 350,
+  },
+  vclass_976a1dab: {
+    label: '24 ft Multi-Temp Heavy Reefer',
+    monthlyMinRent: 130000,
+    includedKmPerMonth: 3000,
+    extraKmRate: 35,
+    dailyShiftHours: 12,
+    otRatePerHour: 350,
+    haltingRatePerHour: 350,
+  },
+};
+
 @Injectable()
 export class DedicatedService {
   constructor(private readonly db: DatabaseService) {}
 
+  getRateCard(vehicleClassId = 'vclass_tata_407', contractDuration = 'annual') {
+    const base = DEDICATED_RATE_CARDS[vehicleClassId] || DEDICATED_RATE_CARDS.vclass_tata_407;
+    const isAnnual = String(contractDuration).toLowerCase() === 'annual';
+    return {
+      success: true,
+      data: {
+        vehicleClassId,
+        vehicleLabel: base.label,
+        contractDuration: isAnnual ? 'annual' : 'monthly',
+        contractDurationLabel: isAnnual ? '1-Year Annual Contract' : 'Monthly Contract',
+        monthlyMinRent: base.monthlyMinRent,
+        includedKmPerMonth: base.includedKmPerMonth,
+        extraKmRate: base.extraKmRate,
+        dailyShiftHours: base.dailyShiftHours,
+        otRatePerHour: base.otRatePerHour,
+        haltingRatePerHour: base.haltingRatePerHour,
+        fastagNote: 'Actual FASTag highway tolls synced & added in Monthly MIS',
+        billingNote:
+          'Minimum monthly rent applies even if truck runs 0 – 2,999 km. Monthly MIS sent for your approval before final bill.',
+      },
+    };
+  }
+
   async createContract(
     userId: string,
     body: {
-      customerId: string;
+      customerId?: string;
       vendorId?: string;
       assignedVehicleId?: string;
       assignedDriverId?: string;
-      monthlyMinRent: number;
+      contractDuration?: 'monthly' | 'annual';
+      vehicleClassId?: string;
+      tempBandId?: string;
+      originAddress?: string;
+      destinationAddress?: string;
+      monthlyMinRent?: number;
       includedKmPerMonth?: number;
-      extraKmRate: number;
+      extraKmRate?: number;
       dailyShiftHours?: number;
-      otRatePerHour: number;
-      haltingRatePerHour: number;
-      startDate: string;
-      endDate: string;
+      otRatePerHour?: number;
+      haltingRatePerHour?: number;
+      startDate?: string;
+      endDate?: string;
     },
   ) {
-    let vendorId = body.vendorId;
+    let customerId = body.customerId;
+    if (!customerId) {
+      const cp = await this.db.query(
+        `SELECT id, account_type, entity_type FROM customer_profiles WHERE user_id = $1 LIMIT 1`,
+        [userId],
+      );
+      if (cp.rows.length === 0) {
+        throw new BadRequestException('Customer profile not found');
+      }
+      if (
+        String(cp.rows[0].account_type || '').toLowerCase() === 'individual' ||
+        String(cp.rows[0].entity_type || '').toLowerCase() === 'individual'
+      ) {
+        throw new ForbiddenException(
+          'Dedicated contracts are only available for Business accounts',
+        );
+      }
+      customerId = cp.rows[0].id;
+    }
+
+    let vendorId = body.vendorId || null;
     if (!vendorId) {
       const vp = await this.db.query(
         `SELECT id, vendor_type FROM vendor_profiles WHERE user_id = $1 LIMIT 1`,
         [userId],
       );
-      if (vp.rows.length === 0) {
-        throw new BadRequestException('vendorId or vendor profile is required');
+      if (vp.rows.length > 0) {
+        if (vp.rows[0].vendor_type === '3pl_agent') {
+          throw new ForbiddenException(
+            'Dedicated contracts are only for Fleet Owners or Owner-Cum-Drivers',
+          );
+        }
+        vendorId = vp.rows[0].id;
       }
-      if (vp.rows[0].vendor_type === '3pl_agent') {
-        throw new ForbiddenException(
-          'Dedicated contracts are only for Fleet Owners or Owner-Cum-Drivers',
-        );
+    }
+
+    const duration = body.contractDuration === 'monthly' ? 'monthly' : 'annual';
+    const card = this.getRateCard(body.vehicleClassId, duration).data;
+    const startDate = body.startDate || new Date().toISOString().slice(0, 10);
+    let endDate = body.endDate;
+    if (!endDate) {
+      const d = new Date(`${startDate}T00:00:00Z`);
+      if (duration === 'monthly') {
+        d.setUTCMonth(d.getUTCMonth() + 1);
+      } else {
+        d.setUTCFullYear(d.getUTCFullYear() + 1);
       }
-      vendorId = vp.rows[0].id;
+      endDate = d.toISOString().slice(0, 10);
     }
 
     const res = await this.db.query(
@@ -52,6 +163,11 @@ export class DedicatedService {
          vendor_id,
          assigned_vehicle_id,
          assigned_driver_id,
+         contract_duration,
+         vehicle_class_id,
+         temp_band_id,
+         origin_address,
+         destination_address,
          monthly_min_rent,
          included_km_per_month,
          extra_km_rate,
@@ -62,21 +178,26 @@ export class DedicatedService {
          end_date,
          status
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'active')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'active')
        RETURNING *`,
       [
-        body.customerId,
+        customerId,
         vendorId,
         body.assignedVehicleId || null,
         body.assignedDriverId || null,
-        Number(body.monthlyMinRent),
-        body.includedKmPerMonth ?? 3000,
-        Number(body.extraKmRate),
-        body.dailyShiftHours ?? 12,
-        Number(body.otRatePerHour),
-        Number(body.haltingRatePerHour),
-        body.startDate,
-        body.endDate,
+        duration,
+        body.vehicleClassId || null,
+        body.tempBandId || null,
+        body.originAddress?.trim() || null,
+        body.destinationAddress?.trim() || null,
+        Number(body.monthlyMinRent ?? card.monthlyMinRent),
+        body.includedKmPerMonth ?? card.includedKmPerMonth,
+        Number(body.extraKmRate ?? card.extraKmRate),
+        body.dailyShiftHours ?? card.dailyShiftHours,
+        Number(body.otRatePerHour ?? card.otRatePerHour),
+        Number(body.haltingRatePerHour ?? card.haltingRatePerHour),
+        startDate,
+        endDate,
       ],
     );
 
@@ -369,6 +490,144 @@ export class DedicatedService {
       throw new NotFoundException('MIS invoice not found');
     }
     return { success: true, data: res.rows[0] };
+  }
+
+  async listMisInvoices(userId: string) {
+    const res = await this.db.query(
+      `SELECT
+         m.*,
+         dc.contract_duration,
+         dc.included_km_per_month,
+         dc.extra_km_rate,
+         dc.daily_shift_hours,
+         dc.ot_rate_per_hour,
+         dc.halting_rate_per_hour,
+         dc.origin_address,
+         dc.destination_address,
+         cp.company_name AS customer_name,
+         cp.gstin AS customer_gstin,
+         v.registration_number AS vehicle_number
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       LEFT JOIN customer_profiles cp ON cp.id = dc.customer_id
+       LEFT JOIN vendor_profiles vp ON vp.id = dc.vendor_id
+       LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+       WHERE cp.user_id = $1 OR vp.user_id = $1
+       ORDER BY m.billing_month DESC, m.created_at DESC`,
+      [userId],
+    );
+    return { success: true, data: res.rows };
+  }
+
+  async getMisBillHtml(userId: string, misId: string) {
+    const res = await this.db.query(
+      `SELECT
+         m.*,
+         dc.contract_duration,
+         dc.included_km_per_month,
+         dc.extra_km_rate,
+         dc.daily_shift_hours,
+         dc.ot_rate_per_hour,
+         dc.halting_rate_per_hour,
+         dc.origin_address,
+         dc.destination_address,
+         cp.company_name AS customer_name,
+         cp.gstin AS customer_gstin,
+         v.registration_number AS vehicle_number
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       LEFT JOIN customer_profiles cp ON cp.id = dc.customer_id
+       LEFT JOIN vendor_profiles vp ON vp.id = dc.vendor_id
+       LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+       WHERE m.id = $1 AND (cp.user_id = $2 OR vp.user_id = $2)
+       LIMIT 1`,
+      [misId, userId],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException('MIS invoice not found');
+    }
+    const r = res.rows[0];
+    const fmt = (n: any) =>
+      Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: #1E1B18; margin: 0; padding: 20px; background: #fff; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #6F03A6; padding-bottom: 14px; margin-bottom: 18px; }
+  .brand { font-size: 24px; font-weight: 900; color: #6F03A6; }
+  .sub { font-size: 12px; color: #64748B; margin-top: 2px; }
+  .badge { background: ${r.client_status === 'approved' ? '#DCFCE7' : '#FEF3C7'}; color: ${r.client_status === 'approved' ? '#15803D' : '#B45309'}; padding: 5px 10px; border-radius: 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+  .meta { background: #F7F3FA; border-radius: 10px; padding: 12px 14px; margin-bottom: 18px; font-size: 13px; line-height: 1.6; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 13px; }
+  th { background: #6F03A6; color: #fff; text-align: left; padding: 10px 8px; font-size: 12px; }
+  td { border-bottom: 1px solid #E2E8F0; padding: 10px 8px; }
+  .right { text-align: right; font-weight: 700; }
+  .total-row td { background: #F5ECFC; font-size: 15px; font-weight: 900; color: #2A0245; border-top: 2px solid #6F03A6; }
+  .foot { font-size: 11px; color: #64748B; text-align: center; margin-top: 24px; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">zoopp</div>
+      <div class="sub">Monthly Dedicated MIS &amp; ${r.is_milk_gta ? 'GTA Milk Bill' : 'Tax Invoice'}</div>
+    </div>
+    <span class="badge">${r.client_status}</span>
+  </div>
+  <div class="meta">
+    <div><strong>Bill Month:</strong> ${r.billing_month}</div>
+    <div><strong>Client:</strong> ${r.customer_name || 'Zoopp Business Client'} ${r.customer_gstin ? `(GSTIN: ${r.customer_gstin})` : ''}</div>
+    <div><strong>Truck:</strong> ${r.vehicle_number || 'Assigned Dedicated Reefer'}</div>
+    <div><strong>Route:</strong> ${r.origin_address || 'Plant'} → ${r.destination_address || 'Hub'}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Item</th>
+        <th>Details</th>
+        <th class="right">Amount (₹)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Monthly Fixed Rent</td>
+        <td>Up to ${r.included_km_per_month || 3000} km, ${r.daily_shift_hours || 12} hrs/day</td>
+        <td class="right">₹${fmt(r.base_rent)}</td>
+      </tr>
+      <tr>
+        <td>Extra KM (${r.extra_km || 0} km)</td>
+        <td>Total ${r.total_km_run || 0} km @ ₹${r.extra_km_rate || 25}/km</td>
+        <td class="right">₹${fmt(r.extra_km_amount)}</td>
+      </tr>
+      <tr>
+        <td>Driver Overtime (OT)</td>
+        <td>Beyond ${r.daily_shift_hours || 12} hrs/day @ ₹${r.ot_rate_per_hour || 300}/hr</td>
+        <td class="right">₹${fmt(r.ot_amount)}</td>
+      </tr>
+      <tr>
+        <td>Waiting / Halting (AC ON)</td>
+        <td>Charged per hour @ ₹${r.halting_rate_per_hour || 300}/hr</td>
+        <td class="right">₹${fmt(r.halting_amount)}</td>
+      </tr>
+      <tr>
+        <td>FASTag Highway Tolls</td>
+        <td>Actual synced toll sheet</td>
+        <td class="right">₹${fmt(r.fastag_toll_total)}</td>
+      </tr>
+      <tr class="total-row">
+        <td colspan="2">Total Bill Payable ${r.is_milk_gta ? '(GTA)' : ''}</td>
+        <td class="right">₹${fmt(r.total_bill_amount)}</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="foot">Generated digitally by Zoopp Logistics Platform • Contract ID: ${String(r.contract_id).slice(0, 8).toUpperCase()}</div>
+</body>
+</html>`;
+
+    return { success: true, html, invoice: r };
   }
 
   async requestDieselAdvance(
