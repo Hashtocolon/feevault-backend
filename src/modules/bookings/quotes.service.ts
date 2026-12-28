@@ -89,31 +89,51 @@ export class QuotesService {
     };
 
     const km = Number(svc.estimatedDistanceKm);
+    if (hiringModel === 'on_call' && km > 100) {
+      throw bad(
+        'LOCAL_SPOT_LIMIT_EXCEEDED',
+        `Route is ${km} km (over the 100 km Local Spot Hire limit). Switch to Ad-Hoc / 3PL for live price quotes.`,
+      );
+    }
+
     const rate = vr.rows[0];
-    const spotBase = Math.max(
-      Number(rate.min_fare_minor),
-      Math.round(Number(rate.base_fee_minor) + Number(rate.per_km_minor) * km),
-    );
-    const isDedicated = hiringModel === 'dedicated_vehicle';
+    const isLocalSpot = hiringModel === 'on_call';
+    const extraKm = isLocalSpot ? Math.max(0, km - 50) : km;
+    const spotBase = isLocalSpot
+      ? Math.round(Number(rate.min_fare_minor) + Number(rate.per_km_minor) * extraKm)
+      : Math.max(
+          Number(rate.min_fare_minor),
+          Math.round(Number(rate.base_fee_minor) + Number(rate.per_km_minor) * km),
+        );
+    const isDedicated = hiringModel === 'dedicated_vehicle' || hiringModel === 'monthly_contract';
     const base = isDedicated ? Math.round(spotBase * 1.25) : spotBase;
     const reefer = Math.round(Number(tb.rows[0].surcharge_per_km_minor) * km);
     const precool = Math.round(need('precooling_iot_fee_minor'));
-    const tolls = Math.round(need('toll_per_km_minor') * km);
-    const gstBase = base + reefer + precool + (need('gst_on_tolls') === 1 ? tolls : 0);
+    const extraStopsCount = Math.max(0, Number(dto.intermediateStopsCount || 0));
+    const extraStopsMinor = extraStopsCount * 50000;
+    const tolls = isLocalSpot ? 0 : Math.round(need('toll_per_km_minor') * km);
+    const gstBase = base + reefer + precool + extraStopsMinor + (need('gst_on_tolls') === 1 ? tolls : 0);
     const gst = Math.round((gstBase * need('gst_percent')) / 100);
-    const total = base + reefer + precool + tolls + gst;
+    const total = base + reefer + precool + extraStopsMinor + tolls + gst;
 
     const lineItems = [
       {
         code: 'base',
         label: isDedicated
           ? `Dedicated FTL Reserve (~${km} km)`
-          : `Base FTL Freight (~${km} km)`,
+          : isLocalSpot
+            ? `Local Spot Hire Slab (~${km} km)`
+            : `Base FTL Freight (~${km} km)`,
         amountMinor: base,
       },
       { code: 'reefer', label: `Reefer Cooling Surcharge (${bandName})`, amountMinor: reefer },
       { code: 'precooling', label: 'Pre-Cooling & Dual IoT Hardware Fee', amountMinor: precool },
-      { code: 'tolls', label: 'FASTag Tolls (estimated, pass-through)', amountMinor: tolls },
+      ...(extraStopsMinor > 0
+        ? [{ code: 'extra_stops', label: `Extra Pickup/Drop Stops (${extraStopsCount})`, amountMinor: extraStopsMinor }]
+        : []),
+      ...(tolls > 0
+        ? [{ code: 'tolls', label: 'FASTag Tolls (estimated, pass-through)', amountMinor: tolls }]
+        : []),
       { code: 'gst', label: `GST @ ${need('gst_percent')}%`, amountMinor: gst },
     ].map((l) => ({ ...l, formatted: formatInr(l.amountMinor) }));
 
