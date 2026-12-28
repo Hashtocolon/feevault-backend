@@ -103,17 +103,24 @@ export class MasterService {
 
   async getAvailableHiringModels(userId: string) {
     const profile = await this.db.query(
-      `SELECT id FROM customer_profiles WHERE user_id = $1`,
+      `SELECT id, account_type, entity_type FROM customer_profiles WHERE user_id = $1`,
       [userId],
     );
     const customerId = profile.rows[0]?.id;
+    const isIndividual =
+      String(profile.rows[0]?.account_type || '').toLowerCase() === 'individual' ||
+      String(profile.rows[0]?.entity_type || '').toLowerCase() === 'individual';
 
     const models = await this.db.query(
       `SELECT code, name, description, requires_contract
        FROM hiring_models WHERE is_active = true ORDER BY sort_order ASC`,
     );
 
-    const contracts = customerId
+    const visibleModels = isIndividual
+      ? models.rows.filter((m) => !m.requires_contract)
+      : models.rows;
+
+    const contracts = customerId && !isIndividual
       ? await this.db.query(
           `SELECT id, hiring_model::text AS hiring_model,
                   COALESCE(rate_card_name, contract_number, contract_ref) AS name,
@@ -128,7 +135,7 @@ export class MasterService {
         )
       : { rows: [] };
 
-    const hiringModels = models.rows.map((m) => {
+    const hiringModels = visibleModels.map((m) => {
       const list = m.requires_contract
         ? contracts.rows
             .filter((c) => c.hiring_model === m.code)
