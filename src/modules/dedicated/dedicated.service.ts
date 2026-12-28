@@ -80,7 +80,7 @@ export class DedicatedService {
         haltingRatePerHour: base.haltingRatePerHour,
         fastagNote: 'Actual FASTag highway tolls synced & added in Monthly MIS',
         billingNote:
-          'Minimum monthly rent applies even if truck runs 0 – 2,999 km. Monthly MIS sent for your approval before final bill.',
+          'Minimum monthly rent applies even if truck runs 0 – 3,000 km. Monthly MIS sent for your approval before final bill.',
       },
     };
   }
