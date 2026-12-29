@@ -42,7 +42,9 @@ export class DashboardService {
 
     const res = await this.db.query(
       `SELECT
-         COUNT(*)::int AS total_bookings,
+         COUNT(*) FILTER (
+           WHERE LOWER(b.status::text) IN ('delivered','completed')
+         )::int AS total_bookings,
          COUNT(*) FILTER (
            WHERE LOWER(b.status::text) IN (
              'confirmed','driver_assigned','in_transit','en_route',
