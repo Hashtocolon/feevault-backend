@@ -46,8 +46,9 @@ export class DashboardService {
          COUNT(*) FILTER (
            WHERE LOWER(b.status::text) IN (
              'confirmed','driver_assigned','in_transit','en_route',
-             'searching','assigned','at_pickup','loading','unloading'
+             'assigned','at_pickup','loading','unloading','pre_cooling','at_checkpoint','at_delivery'
            )
+           AND b.assigned_driver_id IS NOT NULL
          )::int AS active_bookings,
          COUNT(*) FILTER (
            WHERE LOWER(b.status::text) IN ('delivered','completed')
