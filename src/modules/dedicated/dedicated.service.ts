@@ -576,8 +576,8 @@ export class DedicatedService {
       merchantUserId: userId,
       amountMinor,
       mobileNumber: mis.mobile_number || undefined,
-      redirectUrl: `${apiPublicUrl}/api/v1/bookings/phonepe/redirect?txnId=${encodeURIComponent(merchantTransactionId)}`,
-      callbackUrl: `${apiPublicUrl}/api/v1/bookings/phonepe/callback`,
+      redirectUrl: `${apiPublicUrl}/api/v1/bookings/payment/return/${merchantTransactionId}`,
+      callbackUrl: `${apiPublicUrl}/api/v1/bookings/payment/callback`,
     });
 
     return {
