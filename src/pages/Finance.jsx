@@ -204,6 +204,7 @@ export function CustomerPayments() {
   const { toast, openDetail } = useApp();
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refundingId, setRefundingId] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -223,27 +224,67 @@ export function CustomerPayments() {
     }).catch(() => {}).finally(() => setLoading(false));
   }, 10000);
 
-  const paidRows = payments.filter((p) => String(p.paymentStatus).toLowerCase() === 'paid');
-  const pendingRows = payments.filter((p) => !['paid', 'refunded'].includes(String(p.paymentStatus).toLowerCase()));
-  const refundedRows = payments.filter((p) => String(p.paymentStatus).toLowerCase() === 'refunded' || Number(p.refundAmountInr || 0) > 0);
+  const isRefundRow = (p) => {
+    const ps = String(p.paymentStatus || '').toLowerCase();
+    const bs = String(p.bookingStatus || '').toLowerCase();
+    const rs = String(p.refundStatus || '').toLowerCase();
+    return (
+      ps === 'refunded' ||
+      bs === 'cancelled' ||
+      Number(p.refundAmountInr || 0) > 0 ||
+      ['pending_approval', 'refunded', 'refund_initiated', 'refund_required', 'refund_failed'].includes(rs)
+    );
+  };
+
+  const paidRows = payments.filter(
+    (p) => String(p.paymentStatus).toLowerCase() === 'paid' && !isRefundRow(p),
+  );
+  const pendingRows = payments.filter(
+    (p) => !['paid', 'refunded'].includes(String(p.paymentStatus).toLowerCase()) && !isRefundRow(p),
+  );
+  const refundedRows = payments.filter(isRefundRow);
 
   const totalCollected = paidRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
   const totalGst = paidRows.reduce((s, r) => s + Number(r.gstInr || 0), 0);
   const totalPending = pendingRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
 
-  const mapRows = (list) => list.map((r) => ({
-    ...r,
-    id: r.bookingRef,
-    customerCell: r.customerName,
-    methodUpper: String(r.paymentMethod || '—').toUpperCase(),
-    baseDisplay: inr(r.baseFreightInr),
-    extrasDisplay: inr(Number(r.reeferSurchargeInr || 0) + Number(r.tollsInr || 0) + Number(r.otherChargesInr || 0)),
-    gstDisplay: inr(r.gstInr),
-    totalDisplay: inr(r.totalPaidInr),
-    dateDisplay: fmtDate(r.createdAt),
-    statusUpper: String(r.paymentStatus || 'pending').toUpperCase(),
-    tone: r.paymentStatus === 'paid' ? 'green' : r.paymentStatus === 'failed' ? 'red' : 'amber',
-  }));
+  const handleApproveRefund = async (r) => {
+    setRefundingId(r.id);
+    try {
+      await adminApi.approveCustomerRefund(r.id);
+      toast(`Refund approved for ${r.bookingRef}`);
+      await load();
+    } catch (e) {
+      toast(e?.message || 'Refund failed', 'error');
+    } finally {
+      setRefundingId(null);
+    }
+  };
+
+  const mapRows = (list) => list.map((r) => {
+    const ps = String(r.paymentStatus || 'pending').toLowerCase();
+    const rs = String(r.refundStatus || '').toLowerCase();
+    const bs = String(r.bookingStatus || '').toLowerCase();
+    const isPendingApproval =
+      ps !== 'refunded' &&
+      rs !== 'refunded' &&
+      (rs === 'pending_approval' || bs === 'cancelled');
+    return {
+      ...r,
+      rowUid: r.id,
+      id: r.id,
+      customerCell: r.customerName,
+      methodUpper: String(r.paymentMethod || '—').toUpperCase(),
+      baseDisplay: inr(r.baseFreightInr),
+      extrasDisplay: inr(Number(r.reeferSurchargeInr || 0) + Number(r.tollsInr || 0) + Number(r.otherChargesInr || 0)),
+      gstDisplay: inr(r.gstInr),
+      totalDisplay: inr(r.totalPaidInr),
+      dateDisplay: fmtDate(r.createdAt),
+      statusUpper: isPendingApproval ? 'REFUND PENDING' : ps.toUpperCase(),
+      tone: ps === 'paid' && !isPendingApproval ? 'green' : ps === 'refunded' || rs === 'refunded' ? 'blue' : ps === 'failed' ? 'red' : 'amber',
+      isPendingApproval,
+    };
+  });
 
   const columns = [
     { key: 'bookingRef', label: 'Booking Ref', className: 'id' },
@@ -290,7 +331,19 @@ export function CustomerPayments() {
       label: 'Action',
       noExport: true,
       render: (r) => (
-        <Button size="sm" onClick={() => openDetail({ kind: 'payment', ...r })}>View</Button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button size="sm" onClick={() => openDetail({ kind: 'payment', ...r })}>View</Button>
+          {r.isPendingApproval && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={refundingId === r.id}
+              onClick={() => handleApproveRefund(r)}
+            >
+              {refundingId === r.id ? 'Refunding...' : 'Approve & Refund'}
+            </Button>
+          )}
+        </div>
       ),
     },
   ];

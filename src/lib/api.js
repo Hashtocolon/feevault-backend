@@ -104,4 +104,8 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  approveCustomerRefund: (bookingId) =>
+    adminFetch(`/admin/finance/customer-payments/${encodeURIComponent(bookingId)}/approve-refund`, {
+      method: 'POST',
+    }),
 };
