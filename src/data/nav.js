@@ -1,6 +1,6 @@
 import {
   LayoutGrid, Radar, ArrowLeftRight, Building2, Truck,
-  Siren, FileWarning, IndianRupee, Receipt, CreditCard,
+  Siren, FileWarning, IndianRupee, Receipt, CreditCard, CalendarRange,
 } from 'lucide-react';
 
 export const NAV = [
@@ -17,6 +17,7 @@ export const NAV = [
     items: [
       { id: 'customers', label: 'Customers', icon: Building2 },
       { id: 'partners', label: 'Partners & fleet', icon: Truck },
+      { id: 'dedicated', label: 'Dedicated contracts', icon: CalendarRange },
     ],
   },
   {

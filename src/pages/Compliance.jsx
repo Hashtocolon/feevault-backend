@@ -149,7 +149,23 @@ export function Customers() {
           { key: 'name', label: 'Customer', render: (r) => (<><b>{r.name}</b><span className="sec">{r.company}</span></>), csv: (r) => `${r.name} (${r.company})` },
           { key: 'type', label: 'Type', render: (r) => <Badge tone={r.typeTone}>{r.type}</Badge> },
           { key: 'phone', label: 'Contact', render: (r) => (<><span className="mono">{r.phone}</span><span className="sec">{r.email}</span></>), csv: (r) => `${r.phone} · ${r.email}` },
-          { key: 'gstin', label: 'PAN / GSTIN', render: (r) => (<><span className="mono">{r.gstin}</span><span className="sec">{`PAN: ${r.pan}`}</span></>), csv: (r) => `${r.gstin} · PAN ${r.pan}` },
+          {
+            key: 'gstin',
+            label: 'PAN / GSTIN',
+            render: (r) =>
+              r.type === 'INDIVIDUAL' || !r.gstin || r.gstin === '—' ? (
+                <span className="mono">{`PAN: ${r.pan}`}</span>
+              ) : (
+                <>
+                  <span className="mono">{r.gstin}</span>
+                  <span className="sec">{`PAN: ${r.pan}`}</span>
+                </>
+              ),
+            csv: (r) =>
+              r.type === 'INDIVIDUAL' || !r.gstin || r.gstin === '—'
+                ? `PAN ${r.pan}`
+                : `${r.gstin} · PAN ${r.pan}`,
+          },
           { key: 'bookings', label: 'Bookings', className: 'id' },
           statusCol('status', 'Status'),
           { label: 'Action', noExport: true, render: (r) => <Button size="sm" onClick={() => openDetail({ kind: 'customer', ...r.raw })}>View</Button> },

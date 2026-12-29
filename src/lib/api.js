@@ -92,4 +92,16 @@ export const adminApi = {
       `/admin/finance/settlements/${encodeURIComponent(tripId)}/pdf`,
       `settlement-${tripId}.pdf`,
     ),
+  dedicatedContracts: () => adminFetch('/admin/dedicated/contracts'),
+  assignDedicatedContract: (contractId, body) =>
+    adminFetch(`/admin/dedicated/contracts/${encodeURIComponent(contractId)}/assign`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  dedicatedMis: () => adminFetch('/admin/dedicated/mis'),
+  generateDedicatedMis: (body) =>
+    adminFetch('/dedicated/mis/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

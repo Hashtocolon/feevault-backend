@@ -13,10 +13,11 @@ import { Dashboard, Live, Dispatch } from './pages/Operations.jsx';
 import { Customers, Partners } from './pages/Compliance.jsx';
 import { Alerts, Claims } from './pages/Quality.jsx';
 import { Finance, Expenses, CustomerPayments } from './pages/Finance.jsx';
+import { Dedicated } from './pages/Dedicated.jsx';
 
 const PAGES = {
   dashboard: Dashboard, live: Live, dispatch: Dispatch,
-  customers: Customers, partners: Partners,
+  customers: Customers, partners: Partners, dedicated: Dedicated,
   alerts: Alerts, claims: Claims,
   'customer-payments': CustomerPayments, finance: Finance, expenses: Expenses,
 };
