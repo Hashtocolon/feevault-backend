@@ -200,6 +200,66 @@ export class PhonePeService {
     }
 
     if (merchantTransactionId.startsWith('ADH_')) {
+      if (paymentStatus === 'paid') {
+        const hexPrefix = merchantTransactionId.split('_')[1] || '';
+        if (hexPrefix.length >= 8) {
+          const reqRes = await this.db.query(
+            `SELECT ar.*, aq.driver_id, aq.vehicle_id, aq.customer_final_amount
+             FROM adhoc_requests ar
+             LEFT JOIN adhoc_quotes aq ON aq.id = ar.selected_quote_id
+             WHERE replace(ar.id::text, '-', '') LIKE $1
+             LIMIT 1`,
+            [`${hexPrefix}%`],
+          );
+          const ar = reqRes.rows[0];
+          if (ar && !ar.booking_id) {
+            const { randomUUID } = require('crypto');
+            const bookingId = randomUUID();
+            const bookingRef = `CR-${new Date().getFullYear()}-${String(Math.floor(10000 + Math.random() * 90000))}`;
+            const lrNumber = `LR-ADH-${String(Math.floor(100000 + Math.random() * 900000))}`;
+            const fareMinor = Math.round(Number(ar.customer_final_amount || 0) * 100);
+            await this.db.query(
+              `INSERT INTO bookings (
+                 id, booking_ref, lr_number, user_id, customer_id,
+                 hiring_model, status, payment_status,
+                 origin_city, destination_city, origin_address, destination_address,
+                 total_distance_km, cargo_description, declared_value_inr,
+                 assigned_vehicle_id, assigned_driver_id,
+                 fare_total_minor, pickup_date, eway_bill_number
+               )
+               VALUES ($1,$2,$3,$4,$5,'ad_hoc_3pl','confirmed','paid',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+               ON CONFLICT DO NOTHING`,
+              [
+                bookingId,
+                bookingRef,
+                lrNumber,
+                ar.user_id,
+                ar.customer_id,
+                String(ar.origin_address || 'Origin').split(',')[0],
+                String(ar.destination_address || 'Destination').split(',')[0],
+                ar.origin_address,
+                ar.destination_address,
+                Number(ar.total_distance_km || 0),
+                ar.cargo_description || 'Ad-Hoc 3PL Cold-Chain Cargo',
+                Number(ar.declared_value_inr || 0),
+                ar.vehicle_id || null,
+                ar.driver_id || null,
+                fareMinor,
+                ar.pickup_date || new Date().toISOString().slice(0, 10),
+                ar.eway_bill_number || null,
+              ],
+            );
+            await this.db.query(
+              `UPDATE adhoc_quotes SET status = 'accepted' WHERE id = $1`,
+              [ar.selected_quote_id],
+            );
+            await this.db.query(
+              `UPDATE adhoc_requests SET status = 'paid_confirmed', paid_at = NOW(), booking_id = $1, updated_at = NOW() WHERE id = $2`,
+              [bookingId, ar.id],
+            );
+          }
+        }
+      }
       return result;
     }
 
