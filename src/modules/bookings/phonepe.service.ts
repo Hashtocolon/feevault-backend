@@ -183,6 +183,22 @@ export class PhonePeService {
       code,
       data: statusResponse?.data || null,
     };
+
+    if (merchantTransactionId.startsWith('MIS_') && paymentStatus === 'paid') {
+      const hexPrefix = merchantTransactionId.split('_')[1] || '';
+      if (hexPrefix.length >= 8) {
+        await this.db.query(
+          `UPDATE monthly_mis_invoices
+           SET client_status = 'approved',
+               approved_at = COALESCE(approved_at, NOW()),
+               paid_at = COALESCE(paid_at, NOW())
+           WHERE replace(id::text, '-', '') LIKE $1`,
+          [`${hexPrefix}%`],
+        );
+      }
+      return result;
+    }
+
     if (!bookingRef || paymentStatus === 'pending') return result;
 
     if (paymentStatus === 'failed') {
