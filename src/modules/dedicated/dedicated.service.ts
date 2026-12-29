@@ -571,7 +571,7 @@ export class DedicatedService {
 
     const amountMinor = Math.max(100, Math.round(Number(mis.total_bill_amount) * 100));
     const merchantTransactionId = `MIS_${misId.replace(/-/g, '').slice(0, 14)}_${Date.now()}`;
-    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://feevault-backend.onrender.com').replace(/\/$/, '');
+    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://zoopp-backend.onrender.com').replace(/\/$/, '');
 
     const payment = await this.phonePeService.initiatePayment({
       merchantTransactionId,
@@ -736,7 +736,7 @@ export class DedicatedService {
     const exp = String(Date.now() + 30 * 60 * 1000);
     const secret = process.env.JWT_SECRET || 'zoopp-mis-pdf-secret';
     const sig = createHmac('sha256', secret).update(`${misId}:${exp}`).digest('hex');
-    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://feevault-backend.onrender.com').replace(/\/$/, '');
+    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://zoopp-backend.onrender.com').replace(/\/$/, '');
     const pdfDownloadUrl = `${apiPublicUrl}/api/v1/dedicated/mis/${misId}/bill-pdf?exp=${exp}&sig=${sig}`;
 
     return { success: true, html, invoice: r, pdfDownloadUrl };
