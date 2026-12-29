@@ -7,9 +7,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHmac, randomUUID } from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import { PhonePeService } from '../bookings/phonepe.service';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const PDFDocument = require('pdfkit');
 
 const DEDICATED_RATE_CARDS: Record<
   string,
@@ -731,7 +733,127 @@ export class DedicatedService {
 </body>
 </html>`;
 
-    return { success: true, html, invoice: r };
+    const exp = String(Date.now() + 30 * 60 * 1000);
+    const secret = process.env.JWT_SECRET || 'zoopp-mis-pdf-secret';
+    const sig = createHmac('sha256', secret).update(`${misId}:${exp}`).digest('hex');
+    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://feevault-backend.onrender.com').replace(/\/$/, '');
+    const pdfDownloadUrl = `${apiPublicUrl}/api/v1/dedicated/mis/${misId}/bill-pdf?exp=${exp}&sig=${sig}`;
+
+    return { success: true, html, invoice: r, pdfDownloadUrl };
+  }
+
+  async generateMisPdfBuffer(misId: string, exp?: string, sig?: string): Promise<{ buffer: Buffer; filename: string }> {
+    if (!exp || !sig || Number(exp) < Date.now()) {
+      throw new ForbiddenException('PDF download link expired. Please reopen the bill in app.');
+    }
+    const secret = process.env.JWT_SECRET || 'zoopp-mis-pdf-secret';
+    const expected = createHmac('sha256', secret).update(`${misId}:${exp}`).digest('hex');
+    if (sig !== expected) {
+      throw new ForbiddenException('Invalid PDF signature.');
+    }
+
+    const res = await this.db.query(
+      `SELECT
+         m.*,
+         dc.contract_duration,
+         dc.included_km_per_month,
+         dc.extra_km_rate,
+         dc.daily_shift_hours,
+         dc.ot_rate_per_hour,
+         dc.halting_rate_per_hour,
+         dc.origin_address,
+         dc.destination_address,
+         cp.company_name AS customer_name,
+         cp.gstin AS customer_gstin,
+         v.registration_number AS vehicle_number
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       LEFT JOIN customer_profiles cp ON cp.id = dc.customer_id
+       LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+       WHERE m.id = $1
+       LIMIT 1`,
+      [misId],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException('MIS invoice not found');
+    }
+    const r = res.rows[0];
+    const fmt = (n: any) =>
+      `Rs. ${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const statusLabel = r.paid_at ? 'PAID' : String(r.client_status || 'PENDING').toUpperCase();
+
+    const buffer = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 45 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      // Header
+      doc.fillColor('#6F03A6').fontSize(24).font('Helvetica-Bold').text('zoopp', 45, 45);
+      doc.fillColor('#64748B').fontSize(10).font('Helvetica')
+        .text(`Monthly Dedicated MIS & ${r.is_milk_gta ? 'GTA Milk Bill' : 'Tax Invoice'}`, 45, 74);
+      doc.fillColor(r.paid_at ? '#059669' : '#B45309').fontSize(12).font('Helvetica-Bold')
+        .text(`STATUS: ${statusLabel}`, 400, 52, { align: 'right', width: 150 });
+
+      doc.moveTo(45, 96).lineTo(550, 96).lineWidth(2).strokeColor('#6F03A6').stroke();
+
+      // Meta box
+      doc.fillColor('#1E1B18').fontSize(10.5).font('Helvetica-Bold').text('Bill Month:', 45, 114);
+      doc.font('Helvetica').text(String(r.billing_month || ''), 140, 114);
+
+      doc.font('Helvetica-Bold').text('Client:', 45, 132);
+      doc.font('Helvetica').text(`${r.customer_name || 'Zoopp Business Client'}${r.customer_gstin ? ` (GSTIN: ${r.customer_gstin})` : ''}`, 140, 132);
+
+      doc.font('Helvetica-Bold').text('Truck:', 45, 150);
+      doc.font('Helvetica').text(String(r.vehicle_number || 'Assigned Dedicated Reefer'), 140, 150);
+
+      doc.font('Helvetica-Bold').text('Route:', 45, 168);
+      doc.font('Helvetica').text(`${r.origin_address || 'Origin Plant'} -> ${r.destination_address || 'Delivery Hub'}`, 140, 168, { width: 410 });
+
+      // Table Header
+      let y = 215;
+      doc.rect(45, y, 505, 24).fill('#6F03A6');
+      doc.fillColor('#FFFFFF').fontSize(10).font('Helvetica-Bold');
+      doc.text('Particulars', 55, y + 7);
+      doc.text('Usage / Basis', 260, y + 7);
+      doc.text('Amount', 440, y + 7, { width: 100, align: 'right' });
+      y += 28;
+
+      const rows = [
+        ['Base Monthly Rent', `Up to ${r.included_km_per_month || 3000} km (Run: ${r.total_km_run} km)`, fmt(r.base_rent)],
+        ['Extra KM Charges', `${r.extra_km || 0} km @ Rs. ${r.extra_km_rate || 25}/km`, fmt(r.extra_km_amount)],
+        ['Driver Overtime (OT)', `Beyond ${r.daily_shift_hours || 12} hrs/day @ Rs. ${r.ot_rate_per_hour || 300}/hr`, fmt(r.ot_amount)],
+        ['Waiting / Halting (AC ON)', `Beyond 3 hrs @ Rs. ${r.halting_rate_per_hour || 300}/hr`, fmt(r.halting_amount)],
+        ['FASTag Highway Tolls', 'Actual synced FASTag statement', fmt(r.fastag_toll_total)],
+      ];
+
+      doc.font('Helvetica').fontSize(10).fillColor('#1E1B18');
+      for (const [col1, col2, col3] of rows) {
+        doc.font('Helvetica-Bold').text(col1, 55, y + 6);
+        doc.font('Helvetica').text(col2, 260, y + 6, { width: 175 });
+        doc.font('Helvetica-Bold').text(col3, 440, y + 6, { width: 100, align: 'right' });
+        y += 28;
+        doc.moveTo(45, y).lineTo(550, y).lineWidth(0.5).strokeColor('#E2E8F0').stroke();
+      }
+
+      // Total
+      y += 6;
+      doc.rect(45, y, 505, 30).fill('#F5ECFC');
+      doc.fillColor('#2A0245').fontSize(12).font('Helvetica-Bold');
+      doc.text(`Total Bill Payable ${r.is_milk_gta ? '(GTA)' : ''}`, 55, y + 9);
+      doc.text(fmt(r.total_bill_amount), 420, y + 9, { width: 120, align: 'right' });
+
+      doc.fillColor('#64748B').fontSize(9).font('Helvetica')
+        .text(`Generated digitally by Zoopp Logistics Platform • Contract ID: ${String(r.contract_id).slice(0, 8).toUpperCase()}`, 45, 760, { align: 'center', width: 505 });
+
+      doc.end();
+    });
+
+    return {
+      buffer,
+      filename: `Zoopp-MIS-${r.billing_month || 'Invoice'}.pdf`,
+    };
   }
 
   async adminListContracts() {

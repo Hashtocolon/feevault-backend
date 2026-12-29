@@ -6,8 +6,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { DedicatedService } from './dedicated.service';
@@ -105,6 +107,22 @@ export class DedicatedController {
     @Param('misId') misId: string,
   ) {
     return this.dedicatedService.getMisBillHtml(userId, misId);
+  }
+
+  @Get('dedicated/mis/:misId/bill-pdf')
+  async downloadMisBillPdf(
+    @Param('misId') misId: string,
+    @Query('exp') exp: string,
+    @Query('sig') sig: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.dedicatedService.generateMisPdfBuffer(misId, exp, sig);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.send(buffer);
   }
 
   @UseGuards(JwtAuthGuard)
