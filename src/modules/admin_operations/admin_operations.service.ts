@@ -135,7 +135,53 @@ export class AdminOperationsService {
       LIMIT 30
     `);
 
-    return result.rows.map((trip: any) => {
+    const activeBookingsRes = await this.db.query(`
+      SELECT
+        b.id AS trip_uuid,
+        b.booking_ref AS trip_ref,
+        UPPER(b.status::text) AS trip_status,
+        b.origin_lat AS current_latitude,
+        b.origin_lng AS current_longitude,
+        b.digital_seal_number AS bolt_seal_number,
+        b.updated_at,
+        b.booking_ref,
+        b.origin_city,
+        b.destination_city,
+        b.origin_address,
+        b.destination_address,
+        b.origin_lat,
+        b.origin_lng,
+        b.destination_lat,
+        b.destination_lng,
+        b.temp_band,
+        b.sla_min_temp_c,
+        b.sla_max_temp_c,
+        b.target_setpoint_c,
+        b.scheduled_delivery_eta,
+        COALESCE(NULLIF(cp.display_name, ''), NULLIF(cu.full_name, ''), NULLIF(b.origin_contact_name, ''), NULLIF(cp.company_name, ''), 'Customer') AS customer_name,
+        NULLIF(cp.company_name, '') AS company_name,
+        COALESCE(cp.account_type, 'business') AS customer_type,
+        COALESCE(d.full_name, 'Driver') AS driver_name,
+        d.mobile_number AS driver_mobile,
+        v.registration_number AS vehicle_registration,
+        COALESCE(v.vehicle_class_code_str, v.vehicle_class::text) AS vehicle_class,
+        NULL::numeric AS iot_temp,
+        NULL::numeric AS manual_temp,
+        NULL::text AS last_door_event
+      FROM public.bookings b
+      LEFT JOIN public.customer_profiles cp ON cp.id = b.customer_id
+      LEFT JOIN public.users cu ON cu.id = COALESCE(b.user_id, cp.user_id)
+      LEFT JOIN public.drivers d ON d.id = b.assigned_driver_id
+      LEFT JOIN public.vehicles v ON v.id = b.assigned_vehicle_id
+      WHERE b.status::text IN ('assigned', 'pre_cooling', 'at_pickup', 'loading', 'in_transit', 'at_checkpoint', 'at_delivery')
+        AND NOT EXISTS (SELECT 1 FROM public.trips t2 WHERE t2.booking_id = b.id)
+      ORDER BY b.updated_at DESC
+      LIMIT 25
+    `);
+
+    const combinedRows = [...activeBookingsRes.rows, ...result.rows];
+
+    return combinedRows.map((trip: any) => {
       const iotTemp = trip.iot_temp !== null && trip.iot_temp !== undefined ? Number(trip.iot_temp) : null;
       const manualTemp = trip.manual_temp !== null && trip.manual_temp !== undefined ? Number(trip.manual_temp) : null;
       const currentTemp = iotTemp ?? manualTemp;
@@ -353,10 +399,13 @@ export class AdminOperationsService {
         b.destination_address,
         b.temp_band,
         b.status,
-        b.created_at
+        b.created_at,
+        d.full_name AS driver_name,
+        v.registration_number AS vehicle_number
       FROM public.bookings b
-      WHERE b.status::text IN ('searching', 'confirmed')
-        AND b.assigned_driver_id IS NULL
+      LEFT JOIN public.drivers d ON d.id = b.assigned_driver_id
+      LEFT JOIN public.vehicles v ON v.id = b.assigned_vehicle_id
+      WHERE b.status::text IN ('searching', 'confirmed', 'assigned', 'escalated_to_ops')
       ORDER BY b.created_at DESC
       LIMIT 25
     `);
@@ -370,8 +419,10 @@ export class AdminOperationsService {
         route: `${item.origin_city || item.origin_address || 'Origin'} → ${item.destination_city || item.destination_address || 'Drop'}`,
         cargo: item.temp_band || 'Cold Chain',
         currentWave: 1,
-        waveRemainingSeconds: Math.max(0, 120 - elapsedSeconds),
-        offeredVehicles: [],
+        waveRemainingSeconds: item.driver_name ? 0 : Math.max(0, 120 - elapsedSeconds),
+        offeredVehicles: item.vehicle_number
+          ? [`${item.vehicle_number} (${item.driver_name || 'Driver'})`]
+          : [],
         status: String(item.status || 'SEARCHING').toUpperCase(),
       };
     });
