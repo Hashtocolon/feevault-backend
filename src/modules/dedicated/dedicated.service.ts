@@ -212,7 +212,13 @@ export class DedicatedService {
       `SELECT
          dc.*,
          v.registration_number AS vehicle_number,
+         COALESCE(v.vehicle_class_label, v.vehicle_class, dc.vehicle_class_id) AS vehicle_class,
          d.full_name AS driver_name,
+         d.mobile_number AS driver_phone,
+         d.hygiene_grade AS driver_hygiene_grade,
+         d.average_rating AS driver_rating,
+         d.trips_completed AS driver_trips_completed,
+         d.avatar_url AS driver_photo_url,
          cp.company_name AS customer_name,
          COALESCE((
            SELECT SUM(dl.total_km)::int
