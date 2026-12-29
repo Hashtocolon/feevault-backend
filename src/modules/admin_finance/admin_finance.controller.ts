@@ -5,6 +5,7 @@ import {
   Patch,
   Param,
   Body,
+  Query,
   Req,
   Res,
   UseGuards,
@@ -27,7 +28,12 @@ export class AdminFinanceController {
 
   // API 5.0 - Customer booking payments
   @Get('customer-payments')
-  getCustomerPayments() {
+  getCustomerPayments(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.financeService.getCustomerPayments(page, limit);
+  }
     return this.financeService.getCustomerPayments();
   }
 

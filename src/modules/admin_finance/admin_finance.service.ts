@@ -17,7 +17,11 @@ export class AdminFinanceService {
   constructor(private readonly db: DatabaseService) {}
 
   // API 5.0 - Customer booking payments (from bookings)
-  async getCustomerPayments() {
+  async getCustomerPayments(page?: string, limit?: string) {
+    const pageNum = Math.max(1, Number(page || 1) || 1);
+    const limitNum = limit ? Math.min(500, Math.max(1, Number(limit) || 20)) : 500;
+    const offset = page ? (pageNum - 1) * limitNum : 0;
+
     const result = await this.db.query(
       `SELECT
         b.id,
@@ -54,7 +58,8 @@ export class AdminFinanceService {
           OR b.payment_status IS NOT NULL
           OR b.status <> 'draft'
        ORDER BY b.created_at DESC
-       LIMIT 100`,
+       LIMIT $1 OFFSET $2`,
+      [limitNum, offset],
     );
 
     return result.rows.map((row: any) => ({
