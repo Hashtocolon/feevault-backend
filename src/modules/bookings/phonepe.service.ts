@@ -213,21 +213,50 @@ export class PhonePeService {
           );
           const ar = reqRes.rows[0];
           if (ar && !ar.booking_id) {
-            const { randomUUID } = require('crypto');
+            const { randomUUID, createHash } = require('crypto');
             const bookingId = randomUUID();
             const bookingRef = `CR-${new Date().getFullYear()}-${String(Math.floor(10000 + Math.random() * 90000))}`;
             const lrNumber = `LR-ADH-${String(Math.floor(100000 + Math.random() * 900000))}`;
             const fareMinor = Math.round(Number(ar.customer_final_amount || 0) * 100);
+            const origPin = (String(ar.origin_address || '').match(/\b\d{6}\b/) || ['560001'])[0];
+            const destPin = (String(ar.destination_address || '').match(/\b\d{6}\b/) || ['560100'])[0];
+            const nowTs = new Date();
+            const endTs = new Date(nowTs.getTime() + 3 * 60 * 60 * 1000);
+            const shareExp = new Date(nowTs.getTime() + 7 * 24 * 60 * 60 * 1000);
+            const shareToken = randomUUID().replace(/-/g, '');
+            const otpHash = createHash('sha256').update('1234').digest('hex');
+
             await this.db.query(
               `INSERT INTO bookings (
                  id, booking_ref, lr_number, user_id, customer_id,
-                 hiring_model, status, payment_status,
-                 origin_city, destination_city, origin_address, destination_address,
-                 total_distance_km, cargo_description, declared_value_inr,
-                 assigned_vehicle_id, assigned_driver_id,
-                 fare_total_minor, pickup_date, eway_bill_number
+                 hiring_model, vehicle_class, temp_band,
+                 sla_min_temp_c, sla_max_temp_c, target_setpoint_c,
+                 origin_city, origin_address, origin_pincode, origin_contact_name, origin_contact_phone,
+                 pickup_window_start, pickup_window_end,
+                 destination_city, destination_address, destination_pincode, destination_contact_name, destination_contact_phone,
+                 status, payment_status, payment_method,
+                 assigned_vehicle_id, assigned_driver_id, assigned_at,
+                 delivery_otp_hash, share_token, share_token_expires_at,
+                 total_distance_km, description,
+                 fare_base_minor, fare_reefer_surcharge_minor, fare_multistop_minor, fare_tolls_minor,
+                 fare_gst_minor, fare_total_minor, fare_other_minor, cancellation_fee_minor, refund_amount_minor,
+                 pickup_date, eway_bill_number
                )
-               VALUES ($1,$2,$3,$4,$5,'ad_hoc_3pl','confirmed','paid',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+               VALUES (
+                 $1,$2,$3,$4,$5,
+                 'ad_hoc_3pl',$6,$7,
+                 -22,-15,-18,
+                 $8,$9,$10,'Zoopp Client','9999999999',
+                 $11,$12,
+                 $13,$14,$15,'Consignee','9999999999',
+                 'driver_assigned','paid','phonepe',
+                 $16,$17,NOW(),
+                 $18,$19,$20,
+                 $21,$22,
+                 $23,0,0,0,
+                 0,$23,0,0,0,
+                 $24,$25
+               )
                ON CONFLICT DO NOTHING`,
               [
                 bookingId,
@@ -235,17 +264,25 @@ export class PhonePeService {
                 lrNumber,
                 ar.user_id,
                 ar.customer_id,
+                ar.vehicle_class_id || 'vclass_20ft_sr',
+                ar.temp_band_id || 'deep_frozen',
                 String(ar.origin_address || 'Origin').split(',')[0],
-                String(ar.destination_address || 'Destination').split(',')[0],
                 ar.origin_address,
+                origPin,
+                nowTs,
+                endTs,
+                String(ar.destination_address || 'Destination').split(',')[0],
                 ar.destination_address,
-                Number(ar.total_distance_km || 0),
-                ar.cargo_description || 'Ad-Hoc 3PL Cold-Chain Cargo',
-                Number(ar.declared_value_inr || 0),
+                destPin,
                 ar.vehicle_id || null,
                 ar.driver_id || null,
+                otpHash,
+                shareToken,
+                shareExp,
+                Number(ar.total_distance_km || 0),
+                ar.cargo_description || 'Ad-Hoc 3PL Cold-Chain Cargo',
                 fareMinor,
-                ar.pickup_date || new Date().toISOString().slice(0, 10),
+                ar.pickup_date || nowTs.toISOString().slice(0, 10),
                 ar.eway_bill_number || null,
               ],
             );
