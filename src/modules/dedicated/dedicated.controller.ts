@@ -74,6 +74,25 @@ export class DedicatedController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post('dedicated/mis/:misId/pay')
+  initiateMisPayment(
+    @CurrentUser('id') userId: string,
+    @Param('misId') misId: string,
+  ) {
+    return this.dedicatedService.initiateMisPayment(userId, misId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('dedicated/mis/:misId/payment-status/:txnId')
+  getMisPaymentStatus(
+    @CurrentUser('id') userId: string,
+    @Param('misId') misId: string,
+    @Param('txnId') txnId: string,
+  ) {
+    return this.dedicatedService.getMisPaymentStatus(userId, misId, txnId);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('dedicated/mis')
   listMisInvoices(@CurrentUser('id') userId: string) {
     return this.dedicatedService.listMisInvoices(userId);

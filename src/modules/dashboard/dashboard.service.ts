@@ -1048,7 +1048,7 @@ export class DashboardService {
       return { unreadCount: 0, notifications: [] };
     }
 
-    const [bookingsRes, excursionsRes, claimsRes] = await Promise.all([
+    const [bookingsRes, excursionsRes, claimsRes, misRes] = await Promise.all([
       this.db.query(
         `SELECT
            b.id,
@@ -1115,6 +1115,25 @@ export class DashboardService {
          LEFT JOIN bookings b ON b.id = c.booking_id
          WHERE c.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid)
          ORDER BY c.created_at DESC
+         LIMIT 10`,
+        [userId],
+      ),
+      this.db.query(
+        `SELECT
+           m.id,
+           m.contract_id,
+           m.billing_month,
+           m.total_bill_amount,
+           m.client_status,
+           m.paid_at,
+           m.approved_at,
+           m.created_at,
+           v.registration_number AS vehicle_number
+         FROM monthly_mis_invoices m
+         JOIN dedicated_contracts dc ON dc.id = m.contract_id
+         LEFT JOIN vehicles v ON v.id = dc.assigned_vehicle_id
+         WHERE dc.customer_id IN (SELECT id FROM customer_profiles WHERE user_id = $1::uuid)
+         ORDER BY m.created_at DESC
          LIMIT 10`,
         [userId],
       ),
@@ -1211,6 +1230,45 @@ export class DashboardService {
         bookingRef: cl.booking_ref,
         createdAt: cl.updated_at || cl.created_at,
       });
+    }
+
+    for (const m of misRes.rows) {
+      const amt = `₹${Number(m.total_bill_amount || 0).toLocaleString('en-IN')}`;
+      const truckLabel = m.vehicle_number || 'Dedicated Reefer';
+      if (m.paid_at) {
+        items.push({
+          id: `mis-paid-${m.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: 'Monthly MIS Paid',
+          message: `Monthly MIS for ${m.billing_month} (${truckLabel}) · ${amt} paid successfully.`,
+          contractId: m.contract_id,
+          misId: m.id,
+          createdAt: m.paid_at,
+        });
+      } else if (m.client_status === 'approved') {
+        items.push({
+          id: `mis-app-${m.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: 'Monthly MIS Approved · Pay Now',
+          message: `MIS for ${m.billing_month} (${truckLabel}) · ${amt} is approved and ready for PhonePe payment.`,
+          contractId: m.contract_id,
+          misId: m.id,
+          createdAt: m.approved_at || m.created_at,
+        });
+      } else {
+        items.push({
+          id: `mis-gen-${m.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: 'Monthly MIS Bill Ready',
+          message: `MIS for ${m.billing_month} (${truckLabel}) is ready: ${amt}. Tap to review, approve & pay.`,
+          contractId: m.contract_id,
+          misId: m.id,
+          createdAt: m.created_at,
+        });
+      }
     }
 
     items.sort(

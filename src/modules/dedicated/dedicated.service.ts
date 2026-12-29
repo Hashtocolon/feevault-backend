@@ -1,12 +1,15 @@
 import {
   BadRequestException,
   ForbiddenException,
+  forwardRef,
   GoneException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../database/database.service';
+import { PhonePeService } from '../bookings/phonepe.service';
 
 const DEDICATED_RATE_CARDS: Record<
   string,
@@ -60,7 +63,11 @@ const DEDICATED_RATE_CARDS: Record<
 
 @Injectable()
 export class DedicatedService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Inject(forwardRef(() => PhonePeService))
+    private readonly phonePeService: PhonePeService,
+  ) {}
 
   getRateCard(vehicleClassId = 'vclass_tata_407', contractDuration = 'annual') {
     const base = DEDICATED_RATE_CARDS[vehicleClassId] || DEDICATED_RATE_CARDS.vclass_tata_407;
@@ -526,6 +533,94 @@ export class DedicatedService {
       [userId],
     );
     return { success: true, data: res.rows };
+  }
+
+  async initiateMisPayment(userId: string, misId: string) {
+    const res = await this.db.query(
+      `SELECT m.*, u.mobile_number
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       JOIN customer_profiles cp ON cp.id = dc.customer_id
+       JOIN users u ON u.id = cp.user_id
+       WHERE m.id = $1 AND cp.user_id = $2
+       LIMIT 1`,
+      [misId, userId],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException('Monthly MIS invoice not found');
+    }
+    const mis = res.rows[0];
+    if (mis.paid_at) {
+      return {
+        success: true,
+        alreadyPaid: true,
+        paymentStatus: 'paid',
+        invoice: mis,
+      };
+    }
+
+    await this.db.query(
+      `UPDATE monthly_mis_invoices
+       SET client_status = 'approved',
+           approved_at = COALESCE(approved_at, NOW())
+       WHERE id = $1`,
+      [misId],
+    );
+
+    const amountMinor = Math.max(100, Math.round(Number(mis.total_bill_amount) * 100));
+    const merchantTransactionId = `MIS_${misId.replace(/-/g, '').slice(0, 14)}_${Date.now()}`;
+    const apiPublicUrl = (process.env.API_PUBLIC_URL || 'https://feevault-backend.onrender.com').replace(/\/$/, '');
+
+    const payment = await this.phonePeService.initiatePayment({
+      merchantTransactionId,
+      merchantUserId: userId,
+      amountMinor,
+      mobileNumber: mis.mobile_number || undefined,
+      redirectUrl: `${apiPublicUrl}/api/v1/bookings/phonepe/redirect?txnId=${encodeURIComponent(merchantTransactionId)}`,
+      callbackUrl: `${apiPublicUrl}/api/v1/bookings/phonepe/callback`,
+    });
+
+    return {
+      success: true,
+      misId,
+      merchantTransactionId,
+      paymentUrl: payment.paymentUrl,
+      totalBillAmount: Number(mis.total_bill_amount),
+    };
+  }
+
+  async getMisPaymentStatus(userId: string, misId: string, merchantTransactionId: string) {
+    const res = await this.db.query(
+      `SELECT m.*
+       FROM monthly_mis_invoices m
+       JOIN dedicated_contracts dc ON dc.id = m.contract_id
+       JOIN customer_profiles cp ON cp.id = dc.customer_id
+       WHERE m.id = $1 AND cp.user_id = $2
+       LIMIT 1`,
+      [misId, userId],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException('Monthly MIS invoice not found');
+    }
+    const mis = res.rows[0];
+    if (mis.paid_at) {
+      return { success: true, paymentStatus: 'paid', invoice: mis };
+    }
+
+    const pp = await this.phonePeService.syncPaymentStatus(merchantTransactionId);
+    if (pp.paymentStatus === 'paid') {
+      const upd = await this.db.query(
+        `UPDATE monthly_mis_invoices
+         SET client_status = 'approved',
+             approved_at = COALESCE(approved_at, NOW()),
+             paid_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [misId],
+      );
+      return { success: true, paymentStatus: 'paid', invoice: upd.rows[0] };
+    }
+    return { success: true, paymentStatus: pp.paymentStatus, invoice: mis };
   }
 
   async getMisBillHtml(userId: string, misId: string) {
