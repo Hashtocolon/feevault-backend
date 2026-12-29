@@ -34,8 +34,6 @@ export class AdminFinanceController {
   ) {
     return this.financeService.getCustomerPayments(page, limit);
   }
-    return this.financeService.getCustomerPayments();
-  }
 
   // API 5.1
   @Get('settlements')
