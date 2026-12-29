@@ -199,6 +199,10 @@ export class PhonePeService {
       return result;
     }
 
+    if (merchantTransactionId.startsWith('ADH_')) {
+      return result;
+    }
+
     if (!bookingRef || paymentStatus === 'pending') return result;
 
     if (paymentStatus === 'failed') {

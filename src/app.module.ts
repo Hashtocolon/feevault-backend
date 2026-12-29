@@ -41,6 +41,7 @@ import { AdminFinanceModule } from './modules/admin_finance/admin_finance.module
 import { AdminGovernanceModule } from './modules/admin_governance/admin_governance.module';
 import { ExchangeModule } from './modules/exchange/exchange.module';
 import { DedicatedModule } from './modules/dedicated/dedicated.module';
+import { AdhocModule } from './modules/adhoc/adhoc.module';
 
 @Module({
   imports: [
@@ -89,6 +90,7 @@ import { DedicatedModule } from './modules/dedicated/dedicated.module';
     AdminGovernanceModule,
     ExchangeModule,
     DedicatedModule,
+    AdhocModule,
   ],
 })
 export class AppModule {}
