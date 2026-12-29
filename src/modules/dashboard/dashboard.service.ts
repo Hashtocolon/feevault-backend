@@ -1058,6 +1058,8 @@ export class DashboardService {
            b.booking_ref,
            b.status::text AS status,
            b.payment_status::text AS payment_status,
+           b.refund_status,
+           b.refund_amount_minor,
            b.fare_total_minor,
            b.origin_city,
            b.destination_city,
@@ -1167,6 +1169,36 @@ export class DashboardService {
           bookingId: b.id,
           bookingRef: b.booking_ref,
           createdAt: b.created_at,
+        });
+      }
+
+      if (b.refund_status === 'refunded' || payStatus === 'refunded') {
+        const refInr = b.refund_amount_minor
+          ? `₹${(Number(b.refund_amount_minor) / 100).toLocaleString('en-IN')}`
+          : fareInr || 'full amount';
+        items.push({
+          id: `rfd-${b.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: 'Refund Approved & Processed',
+          message: `Refund of ${refInr} for ${b.booking_ref} (${routeLabel}) has been approved by Zoopp Admin and sent to your account.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.updated_at || b.created_at,
+        });
+      } else if (b.refund_status === 'pending_approval') {
+        const refInr = b.refund_amount_minor
+          ? `₹${(Number(b.refund_amount_minor) / 100).toLocaleString('en-IN')}`
+          : fareInr || 'full amount';
+        items.push({
+          id: `rfd-pend-${b.id}`,
+          type: 'payment',
+          category: 'payments',
+          title: 'Cancellation Refund Pending',
+          message: `Booking ${b.booking_ref} cancelled (${routeLabel}). Refund of ${refInr} is awaiting Admin approval.`,
+          bookingId: b.id,
+          bookingRef: b.booking_ref,
+          createdAt: b.updated_at || b.created_at,
         });
       }
 
