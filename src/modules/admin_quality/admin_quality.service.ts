@@ -16,9 +16,23 @@ import { AlertRulesDto } from './dto/alert-rules.dto';
 export class AdminQualityService {
   constructor(private readonly db: DatabaseService) {}
 
-  // API 4.1 - Get incidents (Real driver_sos_incidents + admin_quality_incidents)
+  // API 4.1 - Get incidents (Customer NOC Ops Support + driver_sos_incidents + admin_quality_incidents)
   async getIncidents() {
-    const [sosRes, adminRes] = await Promise.all([
+    const [nocRes, sosRes, adminRes] = await Promise.all([
+      this.db.query(
+        `SELECT
+           st.ticket_code,
+           st.subject,
+           st.description,
+           st.status,
+           st.created_at,
+           b.booking_ref
+         FROM public.support_tickets st
+         LEFT JOIN public.bookings b ON b.id = st.booking_id
+         WHERE st.ticket_code LIKE 'NOC-%'
+         ORDER BY st.created_at DESC
+         LIMIT 25`,
+      ).catch(() => ({ rows: [] })),
       this.db.query(
         `SELECT
            COALESCE(s.sos_ref, s.id::text) AS incident_id,
@@ -50,6 +64,18 @@ export class AdminQualityService {
       ).catch(() => ({ rows: [] })),
     ]);
 
+    const nocMapped = nocRes.rows.map((row: any) => ({
+      incidentId: row.ticket_code,
+      tripReference: row.booking_ref || '—',
+      type: row.subject || 'Customer Ops Request',
+      severity: 'HIGH',
+      currentTemp: null,
+      setpoint: null,
+      durationMinutes: null,
+      assignedTo: row.description || 'Ops Desk',
+      status: String(row.status || 'OPEN').toUpperCase(),
+    }));
+
     const sosMapped = sosRes.rows.map((row: any) => ({
       incidentId: row.incident_id,
       tripReference: row.trip_reference || '—',
@@ -74,7 +100,7 @@ export class AdminQualityService {
       status: row.status,
     }));
 
-    return [...sosMapped, ...adminMapped];
+    return [...nocMapped, ...sosMapped, ...adminMapped];
   }
 
   // API 4.2 - Create incident
