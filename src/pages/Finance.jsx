@@ -261,12 +261,23 @@ export function CustomerPayments() {
     {
       key: 'vehicleClass',
       label: 'Vehicle / Model',
-      render: (r) => (
-        <div>
-          <span>{r.vehicleClass}</span>
-          <div className="muted" style={{ fontSize: 11 }}>{String(r.hiringModel).toUpperCase()} · {r.distanceKm} km</div>
-        </div>
-      ),
+      render: (r) => {
+        const hm = String(r.hiringModel || '').toLowerCase();
+        const modelLabel =
+          hm === 'on_call'
+            ? 'Local Spot Hire'
+            : hm === 'ad_hoc_3pl'
+              ? 'Ad-Hoc / 3PL'
+              : hm.includes('contract') || hm.includes('dedicated')
+                ? 'Dedicated'
+                : String(r.hiringModel || 'Spot Hire').toUpperCase();
+        return (
+          <div>
+            <span>{r.vehicleClass}</span>
+            <div className="muted" style={{ fontSize: 11 }}>{modelLabel} · {r.distanceKm} km</div>
+          </div>
+        );
+      },
     },
     { key: 'methodUpper', label: 'Method', render: (r) => <Badge tone="blue" plain>{r.methodUpper}</Badge> },
     { key: 'baseDisplay', label: 'Base Freight', className: 'id' },

@@ -140,7 +140,7 @@ export default function Modal({ modal }) {
             <div><dt>Booking Status</dt><dd>{String(obj.bookingStatus || '—').toUpperCase()}</dd></div>
             <div><dt>Customer Contact</dt><dd className="mono">{obj.customerPhone !== '—' ? obj.customerPhone : obj.customerEmail || '—'}</dd></div>
             <div><dt>Assigned Driver</dt><dd>{obj.driverName || 'Unassigned'}</dd></div>
-            <div><dt>Vehicle / Model</dt><dd>{`${obj.vehicleClass || '—'} · ${String(obj.hiringModel || 'ftl').toUpperCase()} (${obj.distanceKm || 0} km)`}</dd></div>
+            <div><dt>Vehicle / Model</dt><dd>{`${obj.vehicleClass || '—'} · ${(() => { const hm = String(obj.hiringModel || '').toLowerCase(); return hm === 'on_call' ? 'Local Spot Hire' : hm === 'ad_hoc_3pl' ? 'Ad-Hoc / 3PL' : hm.includes('contract') || hm.includes('dedicated') ? 'Dedicated' : String(obj.hiringModel || 'FTL').toUpperCase(); })()} (${obj.distanceKm || 0} km)`}</dd></div>
             <div><dt>Paid / Created At</dt><dd>{fmtDt(obj.createdAt)}</dd></div>
             <div><dt>Base Freight</dt><dd className="mono">{fmtInr(obj.baseFreightInr)}</dd></div>
             <div><dt>Reefer Surcharge</dt><dd className="mono">{fmtInr(obj.reeferSurchargeInr)}</dd></div>
