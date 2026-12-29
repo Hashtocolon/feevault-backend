@@ -35,6 +35,11 @@ export class AdminFinanceController {
     return this.financeService.getCustomerPayments(page, limit);
   }
 
+  @Post('customer-payments/:bookingId/approve-refund')
+  approveCustomerRefund(@Param('bookingId') bookingId: string) {
+    return this.financeService.approveCustomerRefund(bookingId);
+  }
+
   // API 5.1
   @Get('settlements')
   getSettlements() {

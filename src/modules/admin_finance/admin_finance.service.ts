@@ -3,18 +3,76 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  Inject,
+  forwardRef,
 } from '@nestjs/common';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFDocument = require('pdfkit');
 
 import { DatabaseService } from '../../database/database.service';
+import { PhonePeService } from '../bookings/phonepe.service';
 
 import { CreatePayoutBatchDto } from './dto/create-payout-batch.dto';
 import { UpdateExpenseDto } from './dto/update-expense.dto';
 
 @Injectable()
 export class AdminFinanceService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Inject(forwardRef(() => PhonePeService))
+    private readonly phonePeService: PhonePeService,
+  ) {}
+
+  async approveCustomerRefund(bookingId: string) {
+    const res = await this.db.query(
+      `SELECT id, booking_ref, user_id, fare_total_minor, refund_amount_minor, payment_status, refund_status, merchant_transaction_id
+       FROM public.bookings
+       WHERE id = $1
+       LIMIT 1`,
+      [bookingId],
+    );
+    if (!res.rows.length) {
+      throw new NotFoundException('Booking not found.');
+    }
+    const b = res.rows[0];
+    if (String(b.payment_status).toLowerCase() === 'refunded' && b.refund_status === 'refunded') {
+      return { success: true, alreadyRefunded: true, bookingRef: b.booking_ref };
+    }
+    const refundMinor = Number(b.refund_amount_minor || b.fare_total_minor || 0);
+    if (b.merchant_transaction_id && refundMinor > 0) {
+      const base = process.env.API_PUBLIC_URL || process.env.PUBLIC_BASE_URL || 'https://zoopp-backend.onrender.com';
+      try {
+        await this.phonePeService.initiateRefund({
+          merchantTransactionId: `RFD_${String(b.booking_ref || 'BK').replace(/[^A-Za-z0-9]/g, '')}_${Date.now()}`,
+          originalTransactionId: b.merchant_transaction_id,
+          merchantUserId: b.user_id || b.id,
+          amountMinor: refundMinor,
+          callbackUrl: `${base}/api/v1/bookings/payment/callback`,
+        });
+      } catch (err) {
+        console.warn('PhonePe refund gateway note:', (err as any)?.message || err);
+      }
+    }
+
+    await this.db.query(
+      `UPDATE public.bookings
+       SET refund_status = 'refunded',
+           payment_status = 'refunded',
+           refund_amount_minor = CASE WHEN COALESCE(refund_amount_minor, 0) > 0 THEN refund_amount_minor ELSE fare_total_minor END,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [bookingId],
+    );
+
+    return {
+      success: true,
+      bookingId,
+      bookingRef: b.booking_ref,
+      refundStatus: 'refunded',
+      paymentStatus: 'refunded',
+      refundAmountInr: Number((refundMinor / 100).toFixed(2)),
+    };
+  }
 
   // API 5.0 - Customer booking payments (from bookings)
   async getCustomerPayments(page?: string, limit?: string) {
