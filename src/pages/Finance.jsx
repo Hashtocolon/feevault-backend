@@ -239,13 +239,16 @@ export function CustomerPayments() {
   const paidRows = payments.filter(
     (p) => String(p.paymentStatus).toLowerCase() === 'paid' && !isRefundRow(p),
   );
+  const collectedRows = payments.filter(
+    (p) => String(p.paymentStatus).toLowerCase() === 'paid',
+  );
   const pendingRows = payments.filter(
     (p) => !['paid', 'refunded'].includes(String(p.paymentStatus).toLowerCase()) && !isRefundRow(p),
   );
   const refundedRows = payments.filter(isRefundRow);
 
-  const totalCollected = paidRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
-  const totalGst = paidRows.reduce((s, r) => s + Number(r.gstInr || 0), 0);
+  const totalCollected = collectedRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
+  const totalGst = collectedRows.reduce((s, r) => s + Number(r.gstInr || 0), 0);
   const totalPending = pendingRows.reduce((s, r) => s + Number(r.totalPaidInr || 0), 0);
 
   const handleApproveRefund = async (r) => {
