@@ -1059,6 +1059,8 @@ export class DashboardService {
            b.fare_total_minor,
            b.origin_city,
            b.destination_city,
+           b.origin_address,
+           b.destination_address,
            b.is_precooling_passed,
            b.precooling_verified_at,
            b.assigned_driver_id,
@@ -1143,7 +1145,7 @@ export class DashboardService {
     const items: any[] = [];
 
     for (const b of bookingsRes.rows) {
-      const routeLabel = `${b.origin_city || 'Origin'} -> ${b.destination_city || 'Destination'}`;
+      const routeLabel = `${b.origin_address || b.origin_city || 'Origin'} → ${b.destination_address || b.destination_city || 'Destination'}`;
       const payStatus = String(b.payment_status || '').toLowerCase();
       const bStatus = String(b.status || '').toLowerCase();
       const fareInr =
