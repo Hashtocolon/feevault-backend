@@ -22,7 +22,7 @@ export class AdminQualityService {
       this.db.query(
         `SELECT
            st.ticket_code,
-           st.subject,
+           st.title,
            st.description,
            st.status,
            st.created_at,
@@ -67,7 +67,7 @@ export class AdminQualityService {
     const nocMapped = nocRes.rows.map((row: any) => ({
       incidentId: row.ticket_code,
       tripReference: row.booking_ref || '—',
-      type: row.subject || 'Customer Ops Request',
+      type: row.title || 'Customer Ops Request',
       severity: 'HIGH',
       currentTemp: null,
       setpoint: null,
