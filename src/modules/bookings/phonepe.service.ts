@@ -249,7 +249,7 @@ export class PhonePeService {
                  $8,$9,$10,'Zoopp Client','9999999999',
                  $11,$12,
                  $13,$14,$15,'Consignee','9999999999',
-                 'driver_assigned','paid','phonepe',
+                 'assigned','paid','phonepe',
                  $16,$17,NOW(),
                  $18,$19,$20,
                  $21,$22,
