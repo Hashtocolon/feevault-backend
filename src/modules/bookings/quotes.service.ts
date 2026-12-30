@@ -98,9 +98,11 @@ export class QuotesService {
 
     const rate = vr.rows[0];
     const isLocalSpot = hiringModel === 'on_call';
-    const extraKm = isLocalSpot ? Math.max(0, km - 50) : km;
+    const bookedSlabKm = isLocalSpot ? (km <= 50 ? 50 : 100) : null;
     const spotBase = isLocalSpot
-      ? Math.round(Number(rate.min_fare_minor) + Number(rate.per_km_minor) * extraKm)
+      ? bookedSlabKm === 50
+        ? Math.round(Number(rate.min_fare_minor))
+        : Math.round(Number(rate.min_fare_minor) + Number(rate.per_km_minor) * 50)
       : Math.max(
           Number(rate.min_fare_minor),
           Math.round(Number(rate.base_fee_minor) + Number(rate.per_km_minor) * km),
@@ -122,7 +124,7 @@ export class QuotesService {
         label: isDedicated
           ? `Dedicated FTL Reserve (~${km} km)`
           : isLocalSpot
-            ? `Local Spot Hire Slab (~${km} km)`
+            ? `Local Spot Hire — ${bookedSlabKm} km Slab (~${km} km)`
             : `Base FTL Freight (~${km} km)`,
         amountMinor: base,
       },
@@ -165,6 +167,15 @@ export class QuotesService {
       currency: 'INR',
       rateSource: 'standard',   // contract and dedicated rate cards are not wired yet
       distanceKm: km,
+      ...(isLocalSpot
+        ? {
+            slabMeta: {
+              bookedSlabKm,
+              extraPerKmInr: Number(rate.per_km_minor) / 100,
+              extraKmNote: `Fixed ${bookedSlabKm} km slab. Extra distance beyond ${bookedSlabKm} km (End KM − Start KM − ${bookedSlabKm} km) charged at ₹${Number(rate.per_km_minor) / 100}/km.`,
+            },
+          }
+        : {}),
       lineItems,
       totalAmountMinor: total,
       totalAmountFormatted: formatInr(total),
