@@ -89,20 +89,15 @@ export class QuotesService {
     };
 
     const km = Number(svc.estimatedDistanceKm);
-    if (hiringModel === 'on_call' && km > 100) {
-      throw bad(
-        'LOCAL_SPOT_LIMIT_EXCEEDED',
-        `Route is ${km} km (over the 100 km Local Spot Hire limit). Switch to Ad-Hoc / 3PL for live price quotes.`,
-      );
-    }
-
     const rate = vr.rows[0];
     const isLocalSpot = hiringModel === 'on_call';
     const bookedSlabKm = isLocalSpot ? (km <= 50 ? 50 : 100) : null;
+    const extraKmBeyond100 = isLocalSpot ? Math.max(0, km - 100) : 0;
+    const slab100Minor = Math.round(Number(rate.min_fare_minor) + Number(rate.per_km_minor) * 50);
     const spotBase = isLocalSpot
       ? bookedSlabKm === 50
         ? Math.round(Number(rate.min_fare_minor))
-        : Math.round(Number(rate.min_fare_minor) + Number(rate.per_km_minor) * 50)
+        : Math.round(slab100Minor + Number(rate.per_km_minor) * extraKmBeyond100)
       : Math.max(
           Number(rate.min_fare_minor),
           Math.round(Number(rate.base_fee_minor) + Number(rate.per_km_minor) * km),
@@ -124,7 +119,9 @@ export class QuotesService {
         label: isDedicated
           ? `Dedicated FTL Reserve (~${km} km)`
           : isLocalSpot
-            ? `Local Spot Hire — ${bookedSlabKm} km Slab (~${km} km)`
+            ? extraKmBeyond100 > 0
+              ? `Local Spot Hire — 100 km Slab + ${extraKmBeyond100} km extra (~${km} km)`
+              : `Local Spot Hire — ${bookedSlabKm} km Slab (~${km} km)`
             : `Base FTL Freight (~${km} km)`,
         amountMinor: base,
       },
