@@ -25,12 +25,6 @@ export class BookingsService {
 
     const distanceKm = Math.max(1, Math.round(Number(rawDistanceKm) || 50));
 
-    if (hiringModel === 'on_call' && distanceKm > 100) {
-      throw new BadRequestException(
-        `Route is ${distanceKm} km, which is over the 100 km Local Spot Hire limit. Please switch to Ad-Hoc / 3PL for live price quotes.`,
-      );
-    }
-
     // Dynamic local spot-hire slab & per-km rates by truck size (in paise/minor units)
     const RATE_BY_CLASS: Record<string, { base50Minor: number; perKmMinor: number; label: string }> = {
       tata_407_14ft: { base50Minor: 300000, perKmMinor: 4500, label: '14 ft Reefer' },
@@ -40,10 +34,12 @@ export class BookingsService {
     };
     const rate = RATE_BY_CLASS[vehicleClassId] || RATE_BY_CLASS.eicher_20ft;
 
-    const extraKm = hiringModel === 'on_call' ? Math.max(0, distanceKm - 50) : distanceKm;
+    const extraKmBeyond100 = hiringModel === 'on_call' ? Math.max(0, distanceKm - 100) : 0;
     const baseFareMinor =
       hiringModel === 'on_call'
-        ? rate.base50Minor + extraKm * rate.perKmMinor
+        ? distanceKm <= 50
+          ? rate.base50Minor
+          : rate.base50Minor + 50 * rate.perKmMinor + extraKmBeyond100 * rate.perKmMinor
         : distanceKm * rate.perKmMinor;
 
     const isFrozen =
