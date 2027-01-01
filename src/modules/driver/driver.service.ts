@@ -13865,6 +13865,7 @@ export class DriverService {
          b.id AS booking_id,
          COALESCE(t.trip_ref, b.booking_ref) AS trip_id,
          b.booking_ref,
+         b.hiring_model::text AS hiring_model,
          b.origin_city,
          b.origin_address,
          b.origin_lat,
