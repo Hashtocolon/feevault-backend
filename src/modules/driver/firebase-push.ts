@@ -141,12 +141,14 @@ export async function notifyMatchingDriversNewBooking(
       const dedupeKey = `trip_offer:${bk.id}:${row.user_id}`;
       await db
         .query(
-          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
-           SELECT $1, 'TRIPS', $2, $3, $4, $5
-           WHERE NOT EXISTS (
-             SELECT 1 FROM driver_notifications
-             WHERE user_id = $1 AND dedupe_key = $5
-           )`,
+          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key, is_read)
+           VALUES ($1, 'TRIPS', $2, $3, $4, $5, FALSE)
+           ON CONFLICT (user_id, dedupe_key)
+           DO UPDATE SET
+             title = EXCLUDED.title,
+             message = EXCLUDED.message,
+             is_read = FALSE,
+             created_at = NOW()`,
           [row.user_id, title, message, bk.booking_ref || bk.id, dedupeKey],
         )
         .catch(() => {});
