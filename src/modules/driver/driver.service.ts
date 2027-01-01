@@ -3398,12 +3398,6 @@ export class DriverService {
       );
     }
 
-    if (!boltSealNumber) {
-      throw new BadRequestException(
-        'Bolt seal number is required',
-      );
-    }
-
     const openDate = openTimestamp ? new Date(openTimestamp) : new Date(Date.now() - 10 * 60 * 1000);
     const closeDate = closeTimestamp ? new Date(closeTimestamp) : new Date();
 
@@ -3452,22 +3446,16 @@ export class DriverService {
 
     const loadingSequenceConfirmed = sequenceValue === 'true';
 
-    const boltSealPhoto = files?.boltSealPhoto?.[0];
+    const boltSealPhoto = files?.boltSealPhoto?.[0] || null;
     const loadingPhotos = files?.loadingPhotos || [];
 
-    if (!boltSealPhoto) {
+    if (loadingPhotos.length < 1) {
       throw new BadRequestException(
-        'Bolt seal photo is mandatory',
+        'At least one loading photo is required',
       );
     }
 
-    if (loadingPhotos.length < 2) {
-      throw new BadRequestException(
-        'At least two loading photos are required',
-      );
-    }
-
-    const allPhotos = [boltSealPhoto, ...loadingPhotos];
+    const allPhotos = [...(boltSealPhoto ? [boltSealPhoto] : []), ...loadingPhotos];
 
     const isValidImage = (file: any) => {
       const buffer: Buffer = file?.buffer;
@@ -3606,7 +3594,7 @@ export class DriverService {
     try {
       await mkdir(storageDirectory, { recursive: true });
 
-      const boltSealPhotoUrl = await saveImage(boltSealPhoto);
+      const boltSealPhotoUrl = boltSealPhoto ? await saveImage(boltSealPhoto) : null;
 
       const loadingPhotoUrls: string[] = [];
 
@@ -3615,18 +3603,20 @@ export class DriverService {
       }
 
       // Save trip-level loading data and compartment-level data.
-      const dupSeal = await this.db.query(
-        `SELECT id FROM trips
-         WHERE bolt_seal_number = $1
-           AND id <> $2
-           AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'CANCELED')
-         LIMIT 1`,
-        [boltSealNumber, trip.id],
-      );
-      if (dupSeal.rows.length > 0) {
-        throw new ConflictException(
-          'This bolt seal number is already in use on another active trip',
+      if (boltSealNumber) {
+        const dupSeal = await this.db.query(
+          `SELECT id FROM trips
+           WHERE bolt_seal_number = $1
+             AND id <> $2
+             AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'DELIVERED', 'CANCELLED', 'CANCELED')
+           LIMIT 1`,
+          [boltSealNumber, trip.id],
         );
+        if (dupSeal.rows.length > 0) {
+          throw new ConflictException(
+            'This bolt seal number is already in use on another active trip',
+          );
+        }
       }
 
       const updateResult = await this.db.query(
