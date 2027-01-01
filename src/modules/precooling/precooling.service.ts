@@ -57,6 +57,19 @@ export class PrecoolingService {
       }
     }
 
+    const bkRes = await client.query(
+      `SELECT b.hiring_model::text AS hiring_model
+       FROM trips t
+       JOIN bookings b ON b.id = t.booking_id
+       WHERE t.trip_ref = $1 OR t.trip_id = $1 OR b.booking_ref = $1
+       LIMIT 1`,
+      [tripId],
+    );
+    const hm = String(bkRes.rows[0]?.hiring_model || '').toLowerCase();
+    if (['on_call', 'local_spot_hire', 'point_to_point'].includes(hm)) {
+      return;
+    }
+
     const inspection = await client.query(
       `SELECT id, checklist_status
        FROM pretrip_inspections
