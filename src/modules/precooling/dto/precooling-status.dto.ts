@@ -9,10 +9,11 @@ import {
   Max,
 } from 'class-validator';
 
-const toBoolean = ({ value }: { value: any }) => {
-  if (value === true || value === 'true') return true;
-  if (value === false || value === 'false') return false;
-  return value;
+const toBoolean = ({ value, obj }: { value: any; obj: any }) => {
+  const raw = obj?.isReadingSourceIot ?? value;
+  if (raw === true || String(raw).toLowerCase() === 'true') return true;
+  if (raw === false || String(raw).toLowerCase() === 'false') return false;
+  return Boolean(raw);
 };
 
 export class PrecoolingStatusDto {
