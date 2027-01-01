@@ -342,9 +342,7 @@ export class DispatchService {
       [bookingId],
     );
 
-    if (targetDriver) {
-      notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
-    }
+    notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
 
     await this.db.query(
       `UPDATE booking_dispatch_waves
@@ -362,7 +360,6 @@ export class DispatchService {
     );
 
     if (targetDriver) {
-      notifyMatchingDriversNewBooking(this.db, bookingId).catch(() => {});
       const fareInr = Math.round(Number(b.fare_total_minor || 0) / 100);
       await this.db.query(
         `INSERT INTO driver_dispatch_offers

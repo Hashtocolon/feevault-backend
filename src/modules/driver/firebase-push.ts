@@ -143,7 +143,7 @@ export async function notifyMatchingDriversNewBooking(
         .query(
           `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key, is_read)
            VALUES ($1, 'TRIPS', $2, $3, $4, $5, FALSE)
-           ON CONFLICT (user_id, dedupe_key)
+           ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL
            DO UPDATE SET
              title = EXCLUDED.title,
              message = EXCLUDED.message,
