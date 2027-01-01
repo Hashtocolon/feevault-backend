@@ -397,16 +397,17 @@ export class DriverController {
           files: 4,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -649,16 +650,17 @@ export class DriverController {
           files: 11,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -729,16 +731,17 @@ export class DriverController {
           files: 11,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -800,16 +803,17 @@ export class DriverController {
           files: 11,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -972,16 +976,17 @@ export class DriverController {
           files: 1,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -1106,16 +1111,17 @@ export class DriverController {
           files: 2,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
@@ -1164,16 +1170,17 @@ export class DriverController {
           files: 1,
         },
         fileFilter: (_req, file, callback) => {
-          const allowedTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ];
+          const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+          const docTypes = [...imageTypes, 'application/pdf'];
+          const allowedTypes =
+            file.fieldname === 'profilePhoto' ? imageTypes : docTypes;
 
           if (!allowedTypes.includes(file.mimetype)) {
             return callback(
               new BadRequestException(
-                'Only JPG, PNG and WEBP images are allowed',
+                file.fieldname === 'profilePhoto'
+                  ? 'Profile photo must be JPG, PNG or WEBP'
+                  : 'Only JPG, PNG, WEBP images and PDF files are allowed',
               ),
               false,
             );
