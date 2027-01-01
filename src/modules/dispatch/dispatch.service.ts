@@ -363,7 +363,7 @@ export class DispatchService {
             offer_expires_at, expires_at, fare_inr, offer_amount_inr, reefer_temp_setpoint,
             pickup_address, drop_address, created_at, updated_at)
          VALUES
-           (gen_random_uuid(), $1, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
+           (gen_random_uuid(), $1::uuid::text, $2, $1::uuid, $2, $3::uuid, $4::uuid, $4::uuid,
             $5::uuid, $6::uuid, 'OFFERED', 'OFFERED', $7::int, $8::int,
             NOW() + ($8 || ' seconds')::interval, NOW() + ($8 || ' seconds')::interval,
             $9, $9, $10, $11, $12, NOW(), NOW())`,
