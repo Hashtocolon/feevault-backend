@@ -289,8 +289,16 @@ export class DriverController {
 
   @Get('notifications')
   @UseGuards(JwtAuthGuard)
-  async getDriverNotifications(@CurrentUser('userId') userId: string) {
-    const data = await this.driverService.getDriverNotifications(userId);
+  async getDriverNotifications(
+    @CurrentUser('userId') userId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.driverService.getDriverNotifications(
+      userId,
+      Number(page) || 1,
+      Number(limit) || 20,
+    );
     return { success: true, data };
   }
 

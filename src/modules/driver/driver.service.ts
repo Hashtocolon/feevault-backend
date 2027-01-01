@@ -13248,8 +13248,11 @@ export class DriverService {
     } catch {}
   }
 
-  async getDriverNotifications(userId: string) {
+  async getDriverNotifications(userId: string, page = 1, limit = 20) {
     await this.ensureDriverNotificationsTable();
+    const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 20)));
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const offset = (safePage - 1) * safeLimit;
 
     // 1. Sync Compliance documents expiring within 1 month (<= 30 days)
     try {
@@ -13324,19 +13327,35 @@ export class DriverService {
       }
     } catch {}
 
+    const countRes = await this.db.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE is_read = FALSE)::int AS unread_count
+       FROM driver_notifications
+       WHERE user_id = $1`,
+      [userId],
+    );
+    const total = Number(countRes.rows[0]?.total || 0);
+    const unreadCount = Number(countRes.rows[0]?.unread_count || 0);
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+
     const listRes = await this.db.query(
       `SELECT id, category, title, message, trip_id AS "tripId", is_read AS "isRead", created_at AS "createdAt"
        FROM driver_notifications
        WHERE user_id = $1
        ORDER BY created_at DESC
-       LIMIT 50`,
-      [userId],
+       LIMIT $2 OFFSET $3`,
+      [userId, safeLimit, offset],
     );
 
-    const unreadCount = listRes.rows.filter((r: any) => !r.isRead).length;
     return {
       notifications: listRes.rows,
       unreadCount,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages,
+      },
     };
   }
 
