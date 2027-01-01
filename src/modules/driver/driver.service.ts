@@ -351,7 +351,7 @@ export class DriverService {
         } else if (ts === 'LOADING' || bs === 'loading') {
           nextStep = 'LOADING_AND_SIGNOFF';
         } else if (ts === 'AT_PICKUP' || bs === 'at_pickup') {
-          nextStep = 'PICKUP_ARRIVAL';
+          nextStep = isLocalSpot ? 'LOADING' : 'PICKUP_ARRIVAL';
         } else if (String(at.compartment_layout_status || '').toUpperCase() === 'COMPLETED') {
           nextStep = 'PICKUP_ARRIVAL';
         } else {
@@ -14097,7 +14097,7 @@ export class DriverService {
         : s === 'pre_cooling'
           ? 'REEFER_PRECOOLING'
           : s === 'at_pickup'
-            ? 'CARGO_CONDITION_CHECK'
+            ? (isLocalSpot ? 'LOADING' : 'CARGO_CONDITION_CHECK')
             : s === 'loading'
               ? 'LOADING_AND_SIGNOFF'
               : s === 'in_transit' || s === 'at_checkpoint'
