@@ -12990,8 +12990,7 @@ export class DriverService {
 
     return {
       success: true,
-      message:
-        'Bank details submitted successfully. Penny-drop verification initiated.',
+      message: 'Bank details submitted successfully.',
       data: {
         bankAccountId: bank.id,
         accountHolderName: bank.account_holder_name,
@@ -13544,7 +13543,7 @@ export class DriverService {
       },
       {
         key: 'bankPennyDrop',
-        title: 'Bank Penny Drop',
+        title: 'Bank Account Verification',
         fixScreen: 's-bank-kyc',
         resubmitEndpoint:
           '/api/v1/driver/kyc/bank',
