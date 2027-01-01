@@ -185,6 +185,17 @@ export class PickupArrivalService {
 
       const saved = result.rows[0];
 
+      const hmRes = await client.query(
+        `SELECT b.hiring_model::text AS hiring_model
+         FROM bookings b
+         LEFT JOIN trips t ON t.booking_id = b.id
+         WHERE b.booking_ref = $1 OR b.id::text = $1 OR t.trip_ref = $1 OR t.trip_id = $1
+         LIMIT 1`,
+        [tripId],
+      );
+      const hm = String(hmRes.rows[0]?.hiring_model || '').toLowerCase();
+      const isLocalSpot = ['on_call', 'local_spot_hire', 'point_to_point'].includes(hm);
+
       return {
         success: true,
         message: 'Pickup arrival recorded. Detention clock started.',
@@ -198,7 +209,7 @@ export class PickupArrivalService {
             Number(saved.detention_rate_per_hour_inr),
           detentionClockStartedAt:
             saved.server_checkin_at,
-          nextStep: 'CARGO_CONDITION_CHECK',
+          nextStep: isLocalSpot ? 'LOADING' : 'CARGO_CONDITION_CHECK',
         },
       };
     } catch (error) {
