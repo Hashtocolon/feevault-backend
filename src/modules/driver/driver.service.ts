@@ -13854,6 +13854,7 @@ export class DriverService {
     const offset = (safePage - 1) * safeLimit;
     const dRes = await this.db.query(
       `SELECT d.id, d.duty_status, d.assigned_vehicle_id, v.vehicle_class,
+              v.payload_capacity_kg, v.min_temp_c, v.max_temp_c,
               u.last_known_latitude, u.last_known_longitude
        FROM drivers d
        LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
@@ -13889,6 +13890,18 @@ export class DriverService {
     }
 
     const driverVehicleClass: string | null = driver.vehicle_class || null;
+    const driverPayloadKg: number | null =
+      driver.payload_capacity_kg !== null && driver.payload_capacity_kg !== undefined
+        ? Number(driver.payload_capacity_kg)
+        : null;
+    const driverMinTemp: number | null =
+      driver.min_temp_c !== null && driver.min_temp_c !== undefined
+        ? Number(driver.min_temp_c)
+        : null;
+    const driverMaxTemp: number | null =
+      driver.max_temp_c !== null && driver.max_temp_c !== undefined
+        ? Number(driver.max_temp_c)
+        : null;
     const dLat =
       driver.last_known_latitude !== null && driver.last_known_latitude !== undefined
         ? Number(driver.last_known_latitude)
@@ -13991,6 +14004,9 @@ export class DriverService {
        WHERE b.status IN ('searching', 'escalated_to_ops')
          AND b.assigned_driver_id IS NULL
          AND ($1::text IS NULL OR LOWER(COALESCE(b.vehicle_class, '')) = LOWER($1))
+         AND ($7::numeric IS NULL OR COALESCE(cl.total_weight_kg, 0) = 0 OR $7::numeric >= cl.total_weight_kg)
+         AND ($8::numeric IS NULL OR b.sla_min_temp_c IS NULL OR $8::numeric <= b.sla_min_temp_c)
+         AND ($9::numeric IS NULL OR b.sla_max_temp_c IS NULL OR $9::numeric >= b.sla_max_temp_c)
          AND NOT (
            t.driver_user_id = $2
            AND UPPER(COALESCE(t.status, '')) IN ('DECLINED', 'OFFER_DECLINED')
@@ -14004,7 +14020,17 @@ export class DriverService {
          )
        ORDER BY b.created_at DESC
        LIMIT $5 OFFSET $6`,
-      [driverVehicleClass, userId, dLat, dLng, safeLimit, offset],
+      [
+        driverVehicleClass,
+        userId,
+        dLat,
+        dLng,
+        safeLimit,
+        offset,
+        driverPayloadKg,
+        driverMinTemp,
+        driverMaxTemp,
+      ],
     );
 
     const total = Number(res.rows[0]?._total_count || 0);

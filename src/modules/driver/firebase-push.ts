@@ -94,12 +94,13 @@ export async function notifyMatchingDriversNewBooking(
 ): Promise<void> {
   try {
     const bkRes = await db.query(
-      `SELECT id, booking_ref, hiring_model::text AS hiring_model, vehicle_class,
-              origin_city, destination_city, origin_address, destination_address,
-              total_distance_km, target_setpoint_c,
-              fare_base_minor, fare_total_minor
-       FROM bookings
-       WHERE id = $1
+      `SELECT b.id, b.booking_ref, b.hiring_model::text AS hiring_model, b.vehicle_class,
+              b.origin_city, b.destination_city, b.origin_address, b.destination_address,
+              b.total_distance_km, b.target_setpoint_c, b.sla_min_temp_c, b.sla_max_temp_c,
+              b.fare_base_minor, b.fare_total_minor,
+              COALESCE((SELECT SUM(cl.weight_kg) FROM cargo_lines cl WHERE cl.booking_id = b.id), 0) AS cargo_weight_kg
+       FROM bookings b
+       WHERE b.id = $1
        LIMIT 1`,
       [bookingId],
     );
@@ -126,6 +127,9 @@ export async function notifyMatchingDriversNewBooking(
        WHERE UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND d.is_active IS DISTINCT FROM FALSE
          AND ($1::text IS NULL OR v.vehicle_class IS NULL OR LOWER(v.vehicle_class) = LOWER($1))
+         AND (v.id IS NULL OR v.payload_capacity_kg IS NULL OR COALESCE($2::numeric, 0) = 0 OR v.payload_capacity_kg >= $2::numeric)
+         AND (v.id IS NULL OR v.min_temp_c IS NULL OR $3::numeric IS NULL OR v.min_temp_c <= $3::numeric)
+         AND (v.id IS NULL OR v.max_temp_c IS NULL OR $4::numeric IS NULL OR v.max_temp_c >= $4::numeric)
          AND NOT EXISTS (
            SELECT 1 FROM trips t
            WHERE t.driver_user_id = d.user_id
@@ -134,7 +138,12 @@ export async function notifyMatchingDriversNewBooking(
                'DECLINED', 'OFFER_DECLINED', 'EXPIRED'
              )
          )`,
-      [bk.vehicle_class || null],
+      [
+        bk.vehicle_class || null,
+        Number(bk.cargo_weight_kg || 0),
+        bk.sla_min_temp_c ?? null,
+        bk.sla_max_temp_c ?? null,
+      ],
     );
 
     for (const row of driversRes.rows) {

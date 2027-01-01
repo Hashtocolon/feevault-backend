@@ -297,6 +297,14 @@ export class DispatchService {
     const nextWave = Number(waveRes.rows[0]?.max_wave || 1) + 1;
 
     // Pick ONE next eligible online driver who was not already offered this booking
+    const weightRes = await this.db.query(
+      `SELECT COALESCE(SUM(weight_kg), 0)::numeric AS cargo_weight_kg
+       FROM cargo_lines
+       WHERE booking_id = $1`,
+      [bookingId],
+    );
+    const cargoWeightKg = Number(weightRes.rows[0]?.cargo_weight_kg || 0);
+
     const driverRes = await this.db.query(
       `SELECT d.id AS driver_id, d.user_id AS driver_user_id, v.id AS vehicle_id, v.fleet_id
        FROM drivers d
@@ -305,8 +313,9 @@ export class DispatchService {
          AND UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND v.is_active = true
          AND v.vehicle_class = $1
-         AND v.min_temp_c <= $2
-         AND v.max_temp_c >= $3
+         AND (v.min_temp_c IS NULL OR $2::numeric IS NULL OR v.min_temp_c <= $2::numeric)
+         AND (v.max_temp_c IS NULL OR $3::numeric IS NULL OR v.max_temp_c >= $3::numeric)
+         AND (v.payload_capacity_kg IS NULL OR COALESCE($5::numeric, 0) = 0 OR v.payload_capacity_kg >= $5::numeric)
          AND NOT EXISTS (
            SELECT 1 FROM driver_dispatch_offers prev
            WHERE prev.booking_id = $4::uuid
@@ -331,7 +340,7 @@ export class DispatchService {
                 COALESCE(d.average_rating, 5) DESC,
                 d.created_at ASC
        LIMIT 1`,
-      [b.vehicle_class, b.sla_min_temp_c, b.sla_max_temp_c, bookingId],
+      [b.vehicle_class, b.sla_min_temp_c ?? null, b.sla_max_temp_c ?? null, bookingId, cargoWeightKg],
     );
 
     const targetDriver = driverRes.rows[0] || null;
