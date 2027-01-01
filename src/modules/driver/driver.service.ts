@@ -13848,7 +13848,10 @@ export class DriverService {
     return { trips: rows };
   }
 
-  async getPendingOffers(userId: string) {
+  async getPendingOffers(userId: string, page = 1, limit = 20) {
+    const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 20)));
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const offset = (safePage - 1) * safeLimit;
     const dRes = await this.db.query(
       `SELECT d.id, d.duty_status, d.assigned_vehicle_id, v.vehicle_class,
               u.last_known_latitude, u.last_known_longitude
@@ -13861,7 +13864,10 @@ export class DriverService {
     );
     const driver = dRes.rows[0];
     if (!driver || String(driver.duty_status || '').toUpperCase() !== 'ONLINE') {
-      return { offers: [] };
+      return {
+        offers: [],
+        pagination: { page: safePage, limit: safeLimit, total: 0, totalPages: 1 },
+      };
     }
 
     // Never send new offers while driver is already on an active duty/trip
@@ -13876,7 +13882,10 @@ export class DriverService {
       [userId],
     );
     if (busyRes.rows.length > 0) {
-      return { offers: [] };
+      return {
+        offers: [],
+        pagination: { page: safePage, limit: safeLimit, total: 0, totalPages: 1 },
+      };
     }
 
     const driverVehicleClass: string | null = driver.vehicle_class || null;
@@ -13891,6 +13900,7 @@ export class DriverService {
 
     const res = await this.db.query(
       `SELECT
+         COUNT(*) OVER()::int AS _total_count,
          b.id AS booking_id,
          COALESCE(t.trip_ref, b.booking_ref) AS trip_id,
          b.booking_ref,
@@ -13993,11 +14003,23 @@ export class DriverService {
              AND UPPER(COALESCE(o.status, '')) IN ('DECLINED', 'OFFER_DECLINED')
          )
        ORDER BY b.created_at DESC
-       LIMIT 10`,
-      [driverVehicleClass, userId, dLat, dLng],
+       LIMIT $5 OFFSET $6`,
+      [driverVehicleClass, userId, dLat, dLng, safeLimit, offset],
     );
 
-    return { offers: res.rows };
+    const total = Number(res.rows[0]?._total_count || 0);
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+    const offers = res.rows.map(({ _total_count, ...row }: any) => row);
+
+    return {
+      offers,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages,
+      },
+    };
   }
 
   async getDriverTripDetail(userId: string, tripId: string) {

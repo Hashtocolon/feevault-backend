@@ -883,8 +883,16 @@ export class DriverController {
 
   @Get('trips/offers')
   @UseGuards(JwtAuthGuard)
-  async getPendingOffers(@CurrentUser('userId') userId: string) {
-    const data = await this.driverService.getPendingOffers(userId);
+  async getPendingOffers(
+    @CurrentUser('userId') userId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const data = await this.driverService.getPendingOffers(
+      userId,
+      Number(page) || 1,
+      Number(limit) || 20,
+    );
     return {
       success: true,
       message: 'Pending dispatch offers retrieved successfully',
