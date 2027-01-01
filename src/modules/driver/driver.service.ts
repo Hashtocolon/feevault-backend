@@ -1354,12 +1354,16 @@ export class DriverService {
         );
       }
 
+      if (file.mimetype === 'application/pdf') {
+        return buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === '%PDF';
+      }
+
       return false;
     };
 
     if (!uploadedPhotos.every(isValidImage)) {
       throw new BadRequestException(
-        'One or more uploaded files are not valid image files',
+        'One or more uploaded files are not valid image or PDF files',
       );
     }
 
@@ -1439,7 +1443,9 @@ export class DriverService {
             ? '.jpg'
             : file.mimetype === 'image/png'
               ? '.png'
-              : '.webp';
+              : file.mimetype === 'application/pdf'
+                ? '.pdf'
+                : '.webp';
 
         const filename = `${randomUUID()}${extension}`;
         const filePath = join(storageDirectory, filename);
