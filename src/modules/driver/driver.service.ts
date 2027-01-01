@@ -324,7 +324,8 @@ export class DriverService {
       const activeRes = await this.db.query(
         `SELECT t.id, t.trip_ref, t.status, t.compartment_layout_status,
                 COALESCE(t.is_multi_compartment, FALSE) AS is_multi_compartment,
-                b.origin_city, b.destination_city, b.origin_address, b.destination_address, b.status AS booking_status
+                b.origin_city, b.destination_city, b.origin_address, b.destination_address,
+                b.status AS booking_status, b.hiring_model::text AS hiring_model
          FROM trips t
          LEFT JOIN bookings b ON b.id = t.booking_id
          LEFT JOIN drivers d ON d.id = t.fleet_assigned_driver_id
@@ -337,7 +338,9 @@ export class DriverService {
       const at = activeRes.rows[0];
       if (at) {
         const ref = at.trip_ref || String(at.id);
-        let nextStep = 'PRE_TRIP_INSPECTION';
+        const hm = String(at.hiring_model || '').toLowerCase();
+        const isLocalSpot = ['on_call', 'local_spot_hire', 'point_to_point'].includes(hm);
+        let nextStep = isLocalSpot ? 'REEFER_PRECOOLING' : 'PRE_TRIP_INSPECTION';
         const bs = String(at.booking_status || '').toLowerCase();
         const ts = String(at.status || '').toUpperCase();
 
@@ -2672,17 +2675,23 @@ export class DriverService {
     }
 
     const acceptedTrip = result.rows[0];
+    let nextStep = 'PRE_TRIP_INSPECTION';
     if (acceptedTrip.booking_id) {
-      await this.db.query(
+      const bkRes = await this.db.query(
         `UPDATE bookings
          SET assigned_driver_id = $1,
              assigned_vehicle_id = COALESCE($2, assigned_vehicle_id),
              status = CASE WHEN status IN ('searching', 'escalated_to_ops') THEN 'assigned' ELSE status END,
              updated_at = NOW()
          WHERE id = $3
-           AND (assigned_driver_id IS NULL OR assigned_driver_id = $1)`,
+           AND (assigned_driver_id IS NULL OR assigned_driver_id = $1)
+         RETURNING hiring_model::text AS hiring_model`,
         [acceptedTrip.driver_id, acceptedTrip.vehicle_id || null, acceptedTrip.booking_id],
-      ).catch(() => {});
+      ).catch(() => ({ rows: [] as any[] }));
+      const hm = String(bkRes.rows[0]?.hiring_model || '').toLowerCase();
+      if (['on_call', 'local_spot_hire', 'point_to_point'].includes(hm)) {
+        nextStep = 'REEFER_PRECOOLING';
+      }
     }
 
     return {
@@ -2691,7 +2700,7 @@ export class DriverService {
         acceptedTrip.trip_id ||
         tripId,
       status: 'ACCEPTED',
-      nextStep: 'PRE_TRIP_INSPECTION',
+      nextStep,
     };
   }
 
@@ -14080,9 +14089,11 @@ export class DriverService {
     }
     const row = res.rows[0];
     const s = String(row.status || '').toLowerCase();
+    const hm = String(row.hiring_model || '').toLowerCase();
+    const isLocalSpot = ['on_call', 'local_spot_hire', 'point_to_point'].includes(hm);
     const nextStep =
       s === 'assigned'
-        ? 'PRE_TRIP_INSPECTION'
+        ? (isLocalSpot ? 'REEFER_PRECOOLING' : 'PRE_TRIP_INSPECTION')
         : s === 'pre_cooling'
           ? 'REEFER_PRECOOLING'
           : s === 'at_pickup'
