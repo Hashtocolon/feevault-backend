@@ -70,14 +70,29 @@ export async function sendDriverFcmPush(
   }
 }
 
+function formatHiringLabel(raw?: string | null): string {
+  const key = String(raw || '').trim().toLowerCase();
+  if (key === 'local_spot_hire' || key === 'point_to_point') {
+    return 'Local Spot Hire';
+  }
+  if (key === 'dedicated' || key === 'dedicated_contract') {
+    return 'Dedicated';
+  }
+  if (key === 'adhoc' || key === 'ad_hoc' || key === '3pl') {
+    return 'Ad-Hoc / 3PL';
+  }
+  return 'FTL Load';
+}
+
 export async function notifyMatchingDriversNewBooking(
   db: any,
   bookingId: string,
 ): Promise<void> {
   try {
     const bkRes = await db.query(
-      `SELECT id, booking_ref, vehicle_class, origin_city, destination_city,
-              origin_address, destination_address, fare_base_minor, fare_total_minor
+      `SELECT id, booking_ref, hiring_model::text AS hiring_model, vehicle_class,
+              origin_city, destination_city, origin_address, destination_address,
+              fare_base_minor, fare_total_minor
        FROM bookings
        WHERE id = $1
        LIMIT 1`,
@@ -89,9 +104,10 @@ export async function notifyMatchingDriversNewBooking(
     const earningInr = Math.round(
       Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100,
     );
+    const hiringLabel = formatHiringLabel(bk.hiring_model);
     const pickupText = bk.origin_address || bk.origin_city || 'Pickup';
     const dropText = bk.destination_address || bk.destination_city || 'Drop';
-    const title = `New Trip Offer · ₹${earningInr.toLocaleString('en-IN')}`;
+    const title = `New ${hiringLabel} Offer · ₹${earningInr.toLocaleString('en-IN')}`;
     const message = `${pickupText} → ${dropText}`;
 
     const driversRes = await db.query(
@@ -106,6 +122,19 @@ export async function notifyMatchingDriversNewBooking(
     );
 
     for (const row of driversRes.rows) {
+      const dedupeKey = `trip_offer:${bk.id}:${row.user_id}`;
+      await db
+        .query(
+          `INSERT INTO driver_notifications (user_id, category, title, message, trip_id, dedupe_key)
+           SELECT $1, 'TRIPS', $2, $3, $4, $5
+           WHERE NOT EXISTS (
+             SELECT 1 FROM driver_notifications
+             WHERE user_id = $1 AND dedupe_key = $5
+           )`,
+          [row.user_id, title, message, bk.booking_ref || bk.id, dedupeKey],
+        )
+        .catch(() => {});
+
       if (row.fcm_token) {
         sendDriverFcmPush(row.fcm_token, {
           type: 'TRIP_OFFER',
