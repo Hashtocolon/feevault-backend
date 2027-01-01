@@ -13850,6 +13850,21 @@ export class DriverService {
       return { offers: [] };
     }
 
+    // Never send new offers while driver is already on an active duty/trip
+    const busyRes = await this.db.query(
+      `SELECT 1 FROM trips
+       WHERE driver_user_id = $1
+         AND UPPER(COALESCE(status, '')) NOT IN (
+           'DELIVERED', 'COMPLETED', 'CANCELLED', 'SETTLED',
+           'DECLINED', 'OFFER_DECLINED', 'EXPIRED'
+         )
+       LIMIT 1`,
+      [userId],
+    );
+    if (busyRes.rows.length > 0) {
+      return { offers: [] };
+    }
+
     const driverVehicleClass: string | null = driver.vehicle_class || null;
     const dLat =
       driver.last_known_latitude !== null && driver.last_known_latitude !== undefined

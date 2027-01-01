@@ -319,6 +319,14 @@ export class DispatchService {
              AND active_o.status = 'OFFERED'
              AND active_o.expires_at > NOW()
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM trips active_t
+           WHERE active_t.driver_user_id = d.user_id
+             AND UPPER(COALESCE(active_t.status, '')) NOT IN (
+               'DELIVERED', 'COMPLETED', 'CANCELLED', 'SETTLED',
+               'DECLINED', 'OFFER_DECLINED', 'EXPIRED'
+             )
+         )
        ORDER BY COALESCE(v.needs_washout, false) ASC,
                 COALESCE(d.average_rating, 5) DESC,
                 d.created_at ASC

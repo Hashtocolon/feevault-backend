@@ -60,6 +60,10 @@ export async function sendDriverFcmPush(
         notification: {
           channelId: isOffer ? 'zoopp-trip-offers' : 'zoopp-live-alerts',
           sound: 'default',
+          color: '#0284C7',
+          priority: isOffer ? 'max' : 'high',
+          visibility: 'public',
+          ...(isOffer ? { tag: 'active_trip_offer' } : {}),
         },
       },
     });
@@ -92,6 +96,7 @@ export async function notifyMatchingDriversNewBooking(
     const bkRes = await db.query(
       `SELECT id, booking_ref, hiring_model::text AS hiring_model, vehicle_class,
               origin_city, destination_city, origin_address, destination_address,
+              total_distance_km, target_setpoint_c,
               fare_base_minor, fare_total_minor
        FROM bookings
        WHERE id = $1
@@ -105,10 +110,18 @@ export async function notifyMatchingDriversNewBooking(
       Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100,
     );
     const hiringLabel = formatHiringLabel(bk.hiring_model);
-    const pickupText = bk.origin_address || bk.origin_city || 'Pickup';
-    const dropText = bk.destination_address || bk.destination_city || 'Drop';
-    const title = `New ${hiringLabel} Offer · ₹${earningInr.toLocaleString('en-IN')}`;
-    const message = `${pickupText} → ${dropText}`;
+    const pickupText = bk.origin_city || bk.origin_address || 'Pickup';
+    const dropText = bk.destination_city || bk.destination_address || 'Drop';
+    const distKm = bk.total_distance_km ? `${Math.round(Number(bk.total_distance_km))} km` : '';
+    const tempText =
+      bk.target_setpoint_c !== null && bk.target_setpoint_c !== undefined
+        ? `${Number(bk.target_setpoint_c)}°C`
+        : '';
+    const meta = [distKm, tempText].filter(Boolean).join(' · ');
+    const title = `🚛 New ${hiringLabel} Offer · ₹${earningInr.toLocaleString('en-IN')}`;
+    const message = meta
+      ? `${meta} | ${pickupText} → ${dropText}`
+      : `${pickupText} → ${dropText}`;
 
     const driversRes = await db.query(
       `SELECT d.user_id, u.fcm_token
@@ -117,7 +130,15 @@ export async function notifyMatchingDriversNewBooking(
        LEFT JOIN vehicles v ON v.id = d.assigned_vehicle_id
        WHERE UPPER(COALESCE(d.duty_status, '')) = 'ONLINE'
          AND d.is_active IS DISTINCT FROM FALSE
-         AND ($1::text IS NULL OR v.vehicle_class IS NULL OR LOWER(v.vehicle_class) = LOWER($1))`,
+         AND ($1::text IS NULL OR v.vehicle_class IS NULL OR LOWER(v.vehicle_class) = LOWER($1))
+         AND NOT EXISTS (
+           SELECT 1 FROM trips t
+           WHERE t.driver_user_id = d.user_id
+             AND UPPER(COALESCE(t.status, '')) NOT IN (
+               'DELIVERED', 'COMPLETED', 'CANCELLED', 'SETTLED',
+               'DECLINED', 'OFFER_DECLINED', 'EXPIRED'
+             )
+         )`,
       [bk.vehicle_class || null],
     );
 
