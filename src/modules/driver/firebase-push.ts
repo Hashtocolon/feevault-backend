@@ -110,17 +110,12 @@ export async function notifyMatchingDriversNewBooking(
       Number(bk.fare_base_minor || bk.fare_total_minor || 0) / 100,
     );
     const hiringLabel = formatHiringLabel(bk.hiring_model);
-    const pickupText = bk.origin_city || bk.origin_address || 'Pickup';
-    const dropText = bk.destination_city || bk.destination_address || 'Drop';
+    const pickupText = bk.origin_address || bk.origin_city || 'Pickup';
+    const dropText = bk.destination_address || bk.destination_city || 'Drop';
     const distKm = bk.total_distance_km ? `${Math.round(Number(bk.total_distance_km))} km` : '';
-    const tempText =
-      bk.target_setpoint_c !== null && bk.target_setpoint_c !== undefined
-        ? `${Number(bk.target_setpoint_c)}°C`
-        : '';
-    const meta = [distKm, tempText].filter(Boolean).join(' · ');
     const title = `🚛 New ${hiringLabel} Offer · ₹${earningInr.toLocaleString('en-IN')}`;
-    const message = meta
-      ? `${meta} | ${pickupText} → ${dropText}`
+    const message = distKm
+      ? `${distKm} | ${pickupText} → ${dropText}`
       : `${pickupText} → ${dropText}`;
 
     const driversRes = await db.query(
