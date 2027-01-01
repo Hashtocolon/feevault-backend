@@ -46,13 +46,18 @@ export class PrecoolingController {
     @Body() dto: PrecoolingStatusDto,
     @UploadedFile() photo?: Express.Multer.File,
   ) {
-    if (!dto.isReadingSourceIot && !photo) {
+    const isIot =
+      dto.isReadingSourceIot === true ||
+      String(dto.isReadingSourceIot).toLowerCase() === 'true';
+    dto.isReadingSourceIot = isIot;
+
+    if (!isIot && !photo) {
       throw new BadRequestException(
         'Manual thermometer photo is required when IoT reading is unavailable',
       );
     }
 
-    if (dto.isReadingSourceIot && photo) {
+    if (isIot && photo) {
       throw new BadRequestException(
         'Do not upload a manual thermometer photo when IoT reading is used',
       );
