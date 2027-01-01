@@ -14130,6 +14130,8 @@ export class DriverService {
       },
       totalDistanceKm: row.total_distance_km != null ? Number(row.total_distance_km) : null,
       targetSetpointC: row.target_setpoint_c != null ? Number(row.target_setpoint_c) : null,
+      slaMinTempC: row.sla_min_temp_c != null ? Number(row.sla_min_temp_c) : null,
+      slaMaxTempC: row.sla_max_temp_c != null ? Number(row.sla_max_temp_c) : null,
     };
   }
 
