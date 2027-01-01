@@ -928,19 +928,23 @@ export class DriverService {
     body: { partnerRole: string },
   ) {
     const allowedRoles = [
+      'DRIVER',
       'FLEET_OWNER',
       'OWNER_CUM_DRIVER',
       'AGGREGATOR',
     ];
 
     let partnerRole = body?.partnerRole?.trim().toUpperCase();
+    if (partnerRole === 'FLEET_DRIVER') {
+      partnerRole = 'DRIVER';
+    }
     if (partnerRole === '3PL' || partnerRole === 'THREE_PL' || partnerRole === '3PL_AGENT') {
       partnerRole = 'AGGREGATOR';
     }
 
     if (!allowedRoles.includes(partnerRole)) {
       throw new BadRequestException(
-        'Invalid partner role. Allowed roles: FLEET_OWNER, OWNER_CUM_DRIVER, AGGREGATOR',
+        'Invalid partner role. Allowed roles: DRIVER, FLEET_OWNER, OWNER_CUM_DRIVER, AGGREGATOR',
       );
     }
 
@@ -988,22 +992,24 @@ export class DriverService {
       await this.ensureDriverRow(userId, partnerRole);
     }
 
-    // Sync into vendor_profiles table
-    const vendorType =
-      partnerRole === 'FLEET_OWNER'
-        ? 'fleet_owner'
-        : partnerRole === 'OWNER_CUM_DRIVER'
-          ? 'driver_cum_owner'
-          : '3pl_agent';
-    await this.db
-      .query(
-        `INSERT INTO vendor_profiles (user_id, vendor_type)
+    // Sync into vendor_profiles table for owner/3PL partner roles (not plain drivers)
+    if (partnerRole !== 'DRIVER') {
+      const vendorType =
+        partnerRole === 'FLEET_OWNER'
+          ? 'fleet_owner'
+          : partnerRole === 'OWNER_CUM_DRIVER'
+            ? 'driver_cum_owner'
+            : '3pl_agent';
+      await this.db
+        .query(
+          `INSERT INTO vendor_profiles (user_id, vendor_type)
          VALUES ($1, $2)
          ON CONFLICT (user_id)
          DO UPDATE SET vendor_type = EXCLUDED.vendor_type`,
-        [userId, vendorType],
-      )
-      .catch(() => {});
+          [userId, vendorType],
+        )
+        .catch(() => {});
+    }
 
     return {
       userId,
