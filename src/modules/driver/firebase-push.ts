@@ -72,13 +72,13 @@ export async function sendDriverFcmPush(
 
 function formatHiringLabel(raw?: string | null): string {
   const key = String(raw || '').trim().toLowerCase();
-  if (key === 'local_spot_hire' || key === 'point_to_point') {
+  if (key === 'on_call' || key === 'local_spot_hire' || key === 'point_to_point') {
     return 'Local Spot Hire';
   }
   if (key === 'dedicated' || key === 'dedicated_contract') {
     return 'Dedicated';
   }
-  if (key === 'adhoc' || key === 'ad_hoc' || key === '3pl') {
+  if (key === 'adhoc' || key === 'ad_hoc' || key === 'ad_hoc_3pl' || key === '3pl') {
     return 'Ad-Hoc / 3PL';
   }
   return 'FTL Load';
