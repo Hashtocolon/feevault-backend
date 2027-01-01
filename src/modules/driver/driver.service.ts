@@ -355,7 +355,7 @@ export class DriverService {
         } else if (String(at.compartment_layout_status || '').toUpperCase() === 'COMPLETED') {
           nextStep = 'PICKUP_ARRIVAL';
         } else {
-          const [ptRes, pcRes] = await Promise.all([
+          const [ptRes, pcRes, paRes] = await Promise.all([
             this.db.query(
               `SELECT checklist_status FROM pretrip_inspections WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`,
               [ref],
@@ -364,8 +364,14 @@ export class DriverService {
               `SELECT precooling_status FROM trip_precooling WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`,
               [ref],
             ),
+            this.db.query(
+              `SELECT id FROM trip_pickup_arrivals WHERE trip_id = $1 LIMIT 1`,
+              [ref],
+            ),
           ]);
-          if (pcRes.rows[0]?.precooling_status === 'PASSED') {
+          if (paRes.rows.length > 0) {
+            nextStep = isLocalSpot ? 'LOADING' : 'CARGO_CONDITION_CHECK';
+          } else if (pcRes.rows[0]?.precooling_status === 'PASSED') {
             nextStep = at.is_multi_compartment ? 'COMPARTMENT_LAYOUT' : 'PICKUP_ARRIVAL';
           } else if (ptRes.rows[0]?.checklist_status === 'PASSED') {
             nextStep = 'REEFER_PRECOOLING';

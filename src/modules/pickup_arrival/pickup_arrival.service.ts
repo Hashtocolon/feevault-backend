@@ -124,9 +124,9 @@ export class PickupArrivalService {
         );
       }
 
-      // Prevent duplicate arrival check-in.
+      // If arrival was already recorded, return nextStep idempotently
       const existing = await client.query(
-        `SELECT id
+        `SELECT id, detention_free_window_minutes, detention_rate_per_hour_inr, server_checkin_at
          FROM trip_pickup_arrivals
          WHERE trip_id = $1
          FOR UPDATE`,
@@ -134,9 +134,31 @@ export class PickupArrivalService {
       );
 
       if (existing.rows.length) {
-        throw new BadRequestException(
-          'Pickup arrival has already been recorded for this trip',
+        const prev = existing.rows[0];
+        const hmRes = await client.query(
+          `SELECT b.hiring_model::text AS hiring_model
+           FROM bookings b
+           LEFT JOIN trips t ON t.booking_id = b.id
+           WHERE b.booking_ref = $1 OR b.id::text = $1 OR t.trip_ref = $1 OR t.trip_id = $1
+           LIMIT 1`,
+          [tripId],
         );
+        const hm = String(hmRes.rows[0]?.hiring_model || '').toLowerCase();
+        const isLocalSpot = ['on_call', 'local_spot_hire', 'point_to_point'].includes(hm);
+        await client.query('COMMIT');
+        return {
+          success: true,
+          message: 'Pickup arrival already recorded.',
+          data: {
+            tripId,
+            arrivalLocationName: null,
+            actualDeadheadKm: null,
+            detentionFreeWindowMinutes: prev.detention_free_window_minutes,
+            detentionRatePerHourInr: Number(prev.detention_rate_per_hour_inr || 0),
+            detentionClockStartedAt: prev.server_checkin_at,
+            nextStep: isLocalSpot ? 'LOADING' : 'CARGO_CONDITION_CHECK',
+          },
+        };
       }
 
       // Save arrival and start the server-side detention clock.
