@@ -4209,7 +4209,13 @@ export class DriverService {
           )
         THEN cp.logged_at
         ELSE u.last_ping_at
-      END AS current_location_updated_at
+      END AS current_location_updated_at,
+
+      (
+        SELECT COALESCE(SUM(cl.declared_value_minor), 0)
+        FROM cargo_lines cl
+        WHERE cl.booking_id = b.id
+      )::bigint AS declared_value_minor
 
     FROM trips t
 
@@ -4777,7 +4783,10 @@ export class DriverService {
       compartments,
 
       ewayBill: {
-        ewbNumber: trip.eway_bill_number || null,
+        ewbNumber:
+          Number(trip.declared_value_minor || 0) > 5000000
+            ? trip.eway_bill_number || null
+            : null,
         status: ewayStatus,
 
         expiryTimestamp: validExpiryDate
