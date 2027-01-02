@@ -2099,6 +2099,7 @@ export class DriverService {
     userId: string,
     body: {
       vehicleId: string;
+      compartmentCount?: string;
       reeferMake: string;
       reeferModel: string;
       reeferSerialNumber: string;
@@ -2119,6 +2120,7 @@ export class DriverService {
 
     const minTemp = Number(body?.minTempCapabilityCelsius);
     const maxTemp = Number(body?.maxTempCapabilityCelsius);
+    const compartmentCount = Number(body?.compartmentCount) === 2 ? 2 : 1;
 
     const calibrationExpiryDate =
       body?.calibrationExpiryDate?.trim();
@@ -2335,6 +2337,10 @@ export class DriverService {
       const containerInteriorPhotoUrl =
         await saveDocument(containerInteriorPhoto);
 
+      await this.db.query(
+        `ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS compartment_count INTEGER DEFAULT 1`,
+      );
+
       const updateResult = await this.db.query(
         `UPDATE vehicles
          SET
@@ -2347,13 +2353,15 @@ export class DriverService {
            calibration_cert_url = $7,
            pest_control_cert_url = $8,
            container_interior_photo_url = $9,
+           compartment_count = $10,
            updated_at = NOW()
-         WHERE id = $10
+         WHERE id = $11
          RETURNING
            id,
            reefer_make,
            min_temp_capability_c,
-           max_temp_capability_c`,
+           max_temp_capability_c,
+           compartment_count`,
         [
           reeferMake,
           reeferModel,
@@ -2364,6 +2372,7 @@ export class DriverService {
           calibrationCertUrl,
           pestControlCertUrl,
           containerInteriorPhotoUrl,
+          compartmentCount,
           vehicleId,
         ],
       );
@@ -2377,6 +2386,7 @@ export class DriverService {
       return {
         vehicleId: savedVehicle.id,
         reeferMake: savedVehicle.reefer_make,
+        compartmentCount: Number(savedVehicle.compartment_count || 1),
         minTempCapabilityCelsius: Number(
           savedVehicle.min_temp_capability_c,
         ),

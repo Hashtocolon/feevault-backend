@@ -601,6 +601,7 @@ export class DriverController {
     @Body()
     body: {
       vehicleId: string;
+      compartmentCount?: string;
       reeferMake: string;
       reeferModel: string;
       reeferSerialNumber: string;
