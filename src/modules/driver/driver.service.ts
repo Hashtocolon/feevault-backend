@@ -4678,6 +4678,59 @@ export class DriverService {
       });
     }
 
+    const curLat = toNumberOrNull(trip.current_latitude);
+    const curLng = toNumberOrNull(trip.current_longitude);
+    const dropLat = toNumberOrNull(trip.destination_lat);
+    const dropLng = toNumberOrNull(trip.destination_lng);
+
+    let liveLocationName = trip.current_location_name || null;
+    let liveEtaIso: string | null = trip.scheduled_delivery_eta || null;
+
+    if (curLat !== null && curLng !== null && dropLat !== null && dropLng !== null) {
+      let roadKm: number | null = null;
+      let durationSec: number | null = null;
+
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 1500);
+        const resp = await fetch(
+          `https://router.project-osrm.org/route/v1/driving/${curLng},${curLat};${dropLng},${dropLat}?overview=false`,
+          { signal: ctrl.signal },
+        );
+        clearTimeout(timer);
+        if (resp.ok) {
+          const json: any = await resp.json();
+          const route = json?.routes?.[0];
+          if (route && Number.isFinite(route.distance) && Number.isFinite(route.duration)) {
+            roadKm = Math.round((route.distance / 1000) * 10) / 10;
+            durationSec = Math.round(route.duration);
+          }
+        }
+      } catch {}
+
+      if (roadKm === null || durationSec === null) {
+        const toRad = (d: number) => (d * Math.PI) / 180;
+        const dLat = toRad(dropLat - curLat);
+        const dLng = toRad(dropLng - curLng);
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(toRad(curLat)) * Math.cos(toRad(dropLat)) * Math.sin(dLng / 2) ** 2;
+        const straightKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        roadKm = Math.round(straightKm * 1.35 * 10) / 10;
+        durationSec = Math.round((roadKm / 45) * 3600);
+      }
+
+      if (
+        !liveLocationName ||
+        String(liveLocationName).startsWith('GPS Active')
+      ) {
+        liveLocationName = `GPS Active · ${roadKm} km to drop`;
+      }
+      liveEtaIso = new Date(Date.now() + durationSec * 1000).toISOString();
+    } else if (liveEtaIso && new Date(liveEtaIso).getTime() < Date.now()) {
+      liveEtaIso = null;
+    }
+
     return {
       tripId: trip.trip_ref || trip.trip_id,
       tripStatus: trip.trip_status,
@@ -4699,17 +4752,12 @@ export class DriverService {
             phone: trip.origin_contact_phone || null,
           },
 
-      currentLocationName:
-        trip.current_location_name || null,
+      currentLocationName: liveLocationName,
 
       currentLocation: {
-        latitude: toNumberOrNull(
-          trip.current_latitude,
-        ),
+        latitude: curLat,
 
-        longitude: toNumberOrNull(
-          trip.current_longitude,
-        ),
+        longitude: curLng,
 
         updatedAt:
           trip.current_location_updated_at || null,
@@ -4719,13 +4767,12 @@ export class DriverService {
         pickupLat: toNumberOrNull(trip.origin_lat),
         pickupLng: toNumberOrNull(trip.origin_lng),
         pickupAddress: trip.origin_address || trip.origin_city || null,
-        dropLat: toNumberOrNull(trip.destination_lat),
-        dropLng: toNumberOrNull(trip.destination_lng),
+        dropLat,
+        dropLng,
         dropAddress: trip.destination_address || trip.destination_city || null,
       },
 
-      estimatedArrivalTimestamp:
-        trip.scheduled_delivery_eta || null,
+      estimatedArrivalTimestamp: liveEtaIso,
 
       compartments,
 
