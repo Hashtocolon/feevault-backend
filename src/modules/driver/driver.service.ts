@@ -6142,6 +6142,7 @@ export class DriverService {
         t.status,
         t.delivery_arrival_timestamp,
         t.bolt_seal_number,
+        COALESCE(b.hiring_model, t.hiring_model, 'on_call') AS hiring_model,
         b.scheduled_delivery_eta,
         b.destination_address
       FROM trips t
@@ -6182,12 +6183,16 @@ export class DriverService {
     }
 
     const trip = tripResult.rows[0];
+    const isLocalSpotHire =
+      String(trip.hiring_model || 'on_call').toLowerCase() === 'on_call';
 
     if (trip.delivery_arrival_timestamp) {
       return {
         tripId: trip.trip_ref || trip.trip_id || trip.id,
         deliveryArrivalTimestamp: trip.delivery_arrival_timestamp,
-        nextStep: 'HANDOVER_EVIDENCE',
+        nextStep: isLocalSpotHire
+          ? 'POD_FULL_ACCEPTANCE'
+          : 'HANDOVER_EVIDENCE',
       };
     }
 
@@ -6254,7 +6259,9 @@ export class DriverService {
       doorExposureDetailsSaved: hasDoorTimestamps,
       detentionClaimEligible:
         doorExceededReason !== 'NOT_EXCEEDED',
-      nextStep: 'HANDOVER_EVIDENCE',
+      nextStep: isLocalSpotHire
+        ? 'POD_FULL_ACCEPTANCE'
+        : 'HANDOVER_EVIDENCE',
     };
   }
 
@@ -7241,6 +7248,7 @@ export class DriverService {
         t.id,
         t.trip_ref,
         t.trip_id,
+        COALESCE(b.hiring_model, t.hiring_model, 'on_call') AS hiring_model,
         t.delivery_arrival_timestamp,
         t."${columns.outcome}" AS delivery_outcome,
         t."${columns.outcomeTimestamp}" AS outcome_selected_timestamp,
@@ -7250,6 +7258,7 @@ export class DriverService {
         : ''
       }
       FROM trips t
+      LEFT JOIN bookings b ON b.id = t.booking_id
       WHERE
         (
           t.trip_ref = $1
@@ -7288,6 +7297,8 @@ export class DriverService {
     }
 
     const trip = tripResult.rows[0];
+    const isLocalSpotHire =
+      String(trip.hiring_model || 'on_call').toLowerCase() === 'on_call';
 
     if (!trip.delivery_arrival_timestamp) {
       throw new ConflictException(
@@ -7296,9 +7307,14 @@ export class DriverService {
     }
 
     if (
-      String(trip.delivery_outcome || '').toUpperCase() !==
-      'FULL_ACCEPTANCE'
+      trip.delivery_outcome &&
+      String(trip.delivery_outcome).toUpperCase() !== 'FULL_ACCEPTANCE'
     ) {
+      throw new ConflictException(
+        'Select FULL_ACCEPTANCE using API 25.1 before submitting this POD',
+      );
+    }
+    if (!trip.delivery_outcome && !isLocalSpotHire) {
       throw new ConflictException(
         'Select FULL_ACCEPTANCE using API 25.1 before submitting this POD',
       );
@@ -7445,6 +7461,20 @@ export class DriverService {
         epodReference,
       );
 
+      if (!trip.delivery_outcome) {
+        addAssignment(columns.outcome!, 'FULL_ACCEPTANCE');
+        if (columns.outcomeTimestamp) {
+          addAssignment(
+            columns.outcomeTimestamp,
+            podSubmittedDate.toISOString(),
+          );
+        }
+      }
+
+      if (isLocalSpotHire) {
+        addAssignment('status', 'COMPLETED');
+      }
+
       // Handle POD photo storage according to the real DB type.
       const podPhotoColumn =
         schema.get(columns.podPhotos!);
@@ -7527,7 +7557,7 @@ export class DriverService {
           ${assignments.join(',\n          ')},
           updated_at = NOW()
         WHERE t.id = $${tripIdParameter}
-          AND t."${columns.outcome}" = 'FULL_ACCEPTANCE'
+          AND (t."${columns.outcome}" IS NULL OR t."${columns.outcome}" = 'FULL_ACCEPTANCE')
           AND t."${columns.podSubmittedTimestamp}" IS NULL
           AND t.delivery_arrival_timestamp IS NOT NULL
           AND (
@@ -7570,7 +7600,9 @@ export class DriverService {
         podSubmittedTimestamp:
           podSubmittedDate.toISOString(),
         epodReference,
-        nextStep: 'TRIP_EXPENSES',
+        nextStep: isLocalSpotHire
+          ? 'VIEW_EARNINGS_SETTLEMENT'
+          : 'TRIP_EXPENSES',
       };
     } catch (error) {
       // Remove saved files if the DB save fails.
