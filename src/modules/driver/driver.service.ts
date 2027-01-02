@@ -6142,7 +6142,7 @@ export class DriverService {
         t.status,
         t.delivery_arrival_timestamp,
         t.bolt_seal_number,
-        COALESCE(b.hiring_model, t.hiring_model, 'on_call') AS hiring_model,
+        COALESCE(b.hiring_model, 'on_call') AS hiring_model,
         b.scheduled_delivery_eta,
         b.destination_address
       FROM trips t
@@ -7248,7 +7248,7 @@ export class DriverService {
         t.id,
         t.trip_ref,
         t.trip_id,
-        COALESCE(b.hiring_model, t.hiring_model, 'on_call') AS hiring_model,
+        COALESCE(b.hiring_model, 'on_call') AS hiring_model,
         t.delivery_arrival_timestamp,
         t."${columns.outcome}" AS delivery_outcome,
         t."${columns.outcomeTimestamp}" AS outcome_selected_timestamp,
